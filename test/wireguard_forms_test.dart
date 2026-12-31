@@ -8,7 +8,6 @@ import 'package:luci_mobile/screens/wireguard_peer_sheet.dart';
 import 'package:luci_mobile/screens/wireguard_tunnel_edit_sheet.dart';
 import 'package:luci_mobile/state/feature_providers.dart';
 import 'package:luci_mobile/state/wireguard_notifier.dart';
-import 'package:luci_mobile/state/wireguard_ui.dart';
 import 'package:luci_mobile/widgets/platform_ui/platform_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -49,7 +48,7 @@ const _peerView = WireGuardPeerStatus(
   endpointHost: '198.51.100.20',
   endpointPort: 51820,
   persistentKeepalive: 25,
-  hasPrivateKey: true,
+  privateKey: _peerPrivate,
 );
 
 Future<void> _pumpTunnelHost(
@@ -309,7 +308,6 @@ void main() {
       interfaceSection: 'wg0',
       description: 'Phone',
       allowedIps: const ['10.10.0.2/32'],
-      hasPrivateKey: false,
     );
     await _pumpTunnelHost(tester, WireGuardPeerSheet(peer: noKey));
     await tester.tap(find.text('open'));
@@ -471,7 +469,7 @@ void main() {
       section: 'wgclient1',
       interfaceSection: 'wg0',
       allowedIps: const ['10.10.0.2/32'],
-      hasPrivateKey: true,
+      privateKey: _peerPrivate,
     );
     await _pumpTunnelHost(tester, WireGuardPeerSheet(peer: noDescription));
     await tester.tap(find.text('open'));
@@ -499,7 +497,6 @@ void main() {
       interfaceSection: 'wg0',
       description: 'Phone',
       allowedIps: const ['10.10.0.2/32'],
-      hasPrivateKey: false,
     );
     await _pumpTunnelHost(
       tester,
@@ -780,7 +777,6 @@ void main() {
       interfaceSection: 'wg0',
       description: 'Phone',
       allowedIps: ['10.10.0.2/32'],
-      hasPrivateKey: false,
     );
     WireGuardPeerSheetResult? result;
     await _openPeerSheet(

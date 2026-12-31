@@ -259,6 +259,7 @@ class _RecordingApi extends MockApiService {
     required String command,
     List<String> params = const [],
     BuildContext? context,
+    Duration? receiveTimeout,
   }) async {
     calls.add('exec:$command ${params.join(' ')}');
     if (ifupError != null) throw ifupError!;
@@ -348,6 +349,7 @@ class _EdgeStaleRenewApi extends _RecordingApi {
     required String command,
     List<String> params = const [],
     BuildContext? context,
+    Duration? receiveTimeout,
   }) async {
     if (command == '/sbin/ifup') {
       calls.add('exec:$command ${params.join(' ')}');

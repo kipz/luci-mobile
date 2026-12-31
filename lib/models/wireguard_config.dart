@@ -281,8 +281,7 @@ class WireGuardPeerStatus {
 
   /// Whether a client private key is stored for this peer (used to show the
   /// client config/QR). The value itself is never surfaced in lists.
-  bool get hasPrivateKey =>
-      privateKey != null && privateKey!.trim().isNotEmpty;
+  bool get hasPrivateKey => privateKey != null && privateKey!.trim().isNotEmpty;
 
   /// Whether a preshared key is configured (the value is never surfaced).
   bool get hasPresharedKey =>

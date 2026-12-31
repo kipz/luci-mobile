@@ -4,8 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:luci_mobile/models/router_capabilities.dart';
 import 'package:luci_mobile/models/wireguard_config.dart';
 import 'package:luci_mobile/screens/wireguard_tunnel_screen.dart';
-import 'package:luci_mobile/widgets/wireguard_widgets.dart';
-import 'package:luci_mobile/state/wireguard_ui.dart';
 import 'package:luci_mobile/state/feature_providers.dart';
 import 'package:luci_mobile/state/wireguard_notifier.dart';
 import 'package:luci_mobile/state/wireguard_ui.dart';

@@ -181,10 +181,7 @@ class _WireGuardTunnelScreenState extends ConsumerState<WireGuardTunnelScreen> {
 
   WireGuardMutationResult? _lastMutationResult;
 
-  Future<void> _addClient(
-    WireGuardTunnel tunnel,
-    BuildContext context,
-  ) async {
+  Future<void> _addClient(WireGuardTunnel tunnel, BuildContext context) async {
     if (_busy) return;
     final mutations = ref.read(wireGuardMutationsProvider);
     setState(() => _busy = true);
@@ -333,10 +330,7 @@ class _WireGuardTunnelScreenState extends ConsumerState<WireGuardTunnelScreen> {
     );
   }
 
-  Future<void> _editTunnel(
-    WireGuardTunnel tunnel,
-    BuildContext context,
-  ) async {
+  Future<void> _editTunnel(WireGuardTunnel tunnel, BuildContext context) async {
     if (_busy) return;
     final mutations = ref.read(wireGuardMutationsProvider);
     final result = await showAdaptiveFormSheet<WireGuardTunnelSheetResult>(

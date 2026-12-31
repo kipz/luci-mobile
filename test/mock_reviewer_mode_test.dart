@@ -433,7 +433,7 @@ void main() {
         addresses: raw.addresses,
         listenPort: raw.listenPort,
         publicKey: raw.effectivePublicKey,
-        privateKeySet: true,
+        privateKey: raw.privateKey,
         peers: const [],
       );
 

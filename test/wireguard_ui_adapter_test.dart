@@ -112,7 +112,7 @@ WireGuardTunnel _view() => WireGuardTunnel(
   addresses: const ['10.10.0.1/24'],
   listenPort: 51820,
   publicKey: _serverPublic,
-  privateKeySet: true,
+  privateKey: _serverPrivate,
   peers: [
     WireGuardPeerStatus(
       publicKey: _peerPair.publicKey,
@@ -121,7 +121,7 @@ WireGuardTunnel _view() => WireGuardTunnel(
       description: 'Phone',
       allowedIps: const ['10.10.0.2/32'],
       persistentKeepalive: 25,
-      hasPrivateKey: true,
+      privateKey: _peerPair.privateKey,
     ),
     const WireGuardPeerStatus(
       publicKey: _peer3PublicSeed,
@@ -129,7 +129,6 @@ WireGuardTunnel _view() => WireGuardTunnel(
       interfaceSection: 'wg0',
       description: 'No key',
       allowedIps: ['10.10.0.3/32'],
-      hasPrivateKey: false,
     ),
   ],
 );
@@ -589,7 +588,7 @@ void main() {
         interfaceSection: view.peers[0].interfaceSection,
         description: view.peers[0].description,
         allowedIps: view.peers[0].allowedIps,
-        hasPrivateKey: true,
+        privateKey: _peerPair.privateKey,
       );
       // Clearing with empty host and null port clears both.
       final cleared = await adapter.updatePeer(

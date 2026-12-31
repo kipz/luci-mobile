@@ -4,6 +4,7 @@ import 'package:luci_mobile/design/luci_design_system.dart';
 import 'package:luci_mobile/l10n/luci_localizations.dart';
 import 'package:luci_mobile/services/wireguard_client_config.dart';
 import 'package:luci_mobile/services/wireguard_validators.dart';
+import 'package:luci_mobile/models/wireguard_config.dart';
 import 'package:luci_mobile/state/wireguard_ui.dart';
 import 'package:luci_mobile/utils/keyboards.dart';
 import 'package:luci_mobile/widgets/platform_ui/platform_ui.dart';

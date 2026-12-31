@@ -77,6 +77,7 @@ class _FakeApi extends MockApiService {
     required String command,
     List<String> params = const [],
     BuildContext? context,
+    Duration? receiveTimeout,
   }) async {
     calls.add('exec:$command ${params.join(' ')}');
     if (command == '/sbin/ifup' && ifupError != null) throw ifupError!;
