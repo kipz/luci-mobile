@@ -21,6 +21,7 @@ import 'package:luci_mobile/models/uci_change.dart';
 import 'package:luci_mobile/models/wireguard_config.dart';
 import 'package:luci_mobile/services/firewall_planner.dart';
 import 'package:luci_mobile/services/wireguard_keys.dart' as keys;
+import 'package:luci_mobile/services/wireguard_zone_planner.dart';
 import 'package:luci_mobile/utils/uci_values.dart';
 
 export 'package:luci_mobile/services/wireguard_keys.dart'
@@ -1279,11 +1280,11 @@ class WireGuardPlanner {
   /// [zone]:
   /// - [WireGuardZoneKind.owned]: creates an app-owned zone
   ///   (`FirewallPlanner.ownedPrefix`) containing only this tunnel, using
-  ///   [FirewallPlanner.planCreateWireGuardZone]. Its section is checked
+  ///   [WireGuardZonePlanner.planCreateWireGuardZone]. Its section is checked
   ///   against [takenFirewallSections] (all firewall section names, from
   ///   `firewall` config) and zone names.
   /// - [WireGuardZoneKind.existing]: appends the tunnel to that zone's
-  ///   `network` list with [FirewallPlanner.planAddZoneNetwork], preserving
+  ///   `network` list with [WireGuardZonePlanner.planAddZoneNetwork], preserving
   ///   its other members and never touching its rules/policy.
   /// - [WireGuardZoneKind.none] (or a null [zone]): no firewall ops and a
   ///   warning that the tunnel is not reachable until assigned to a zone.
@@ -1342,7 +1343,7 @@ class WireGuardPlanner {
           ...takenFirewallSections,
           for (final z in zones) z.name,
         };
-        final zoneOps = FirewallPlanner.planCreateWireGuardZone(
+        final zoneOps = WireGuardZonePlanner.planCreateWireGuardZone(
           tunnelName: name,
           network: name,
           takenSections: taken,
@@ -1375,7 +1376,7 @@ class WireGuardPlanner {
           );
         }
         final target = matched.first;
-        final zoneOps = FirewallPlanner.planAddZoneNetwork(
+        final zoneOps = WireGuardZonePlanner.planAddZoneNetwork(
           zone: target,
           network: name,
         );
@@ -1392,7 +1393,7 @@ class WireGuardPlanner {
       udpAllowRulePresent = false;
       allowRuleNeeded = true;
     } else if (firewallValues != null) {
-      final present = FirewallPlanner.hasUdpAllowRuleForPort(
+      final present = WireGuardZonePlanner.hasUdpAllowRuleForPort(
         firewallValues,
         port,
         destZone: zone.kind == WireGuardZoneKind.existing ? zoneName : null,
@@ -1435,7 +1436,7 @@ class WireGuardPlanner {
   ///    contains the tunnel (matching `section` or kernel [deviceName]),
   ///    remove only those names from the list (preserving other members;
   ///    removing the option when empty). If a zone is app-owned
-  ///    ([FirewallPlanner.isOwnedZoneSection]) and the tunnel was its only
+  ///    ([WireGuardZonePlanner.isOwnedZoneSection]) and the tunnel was its only
   ///    network, delete the whole zone section. User-owned zones are never
   ///    deleted, and no rules/forwards are touched.
   ///
@@ -1489,7 +1490,7 @@ class WireGuardPlanner {
         for (final n in existing)
           if (!members.contains(n)) n,
       ];
-      if (FirewallPlanner.isAppOwnedZone(zone) && remaining.isEmpty) {
+      if (WireGuardZonePlanner.isAppOwnedZone(zone) && remaining.isEmpty) {
         // Remove the ownership sidecar (and a legacy inline marker, if the
         // zone was created by an earlier build) along with the zone so no
         // orphaned marker is left in /etc/config/firewall.
@@ -1498,7 +1499,7 @@ class WireGuardPlanner {
         final legacyInline =
             legacyInlineMarkerZones?.contains(zone.section) ?? false;
         ops.addAll(
-          FirewallPlanner.planDeleteOwnedZone(
+          WireGuardZonePlanner.planDeleteOwnedZone(
             zone,
             markerSections: markerSections,
             legacyInlineMarker: legacyInline,
@@ -1507,7 +1508,7 @@ class WireGuardPlanner {
         removedOwned.add(zone.section);
         continue;
       }
-      final zoneOps = FirewallPlanner.planRemoveZoneNetworks(
+      final zoneOps = WireGuardZonePlanner.planRemoveZoneNetworks(
         zone: zone,
         networks: present,
       );

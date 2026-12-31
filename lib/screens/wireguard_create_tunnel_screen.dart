@@ -4,10 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:luci_mobile/l10n/app_localizations.dart';
 import 'package:luci_mobile/models/firewall_config.dart';
 import 'package:luci_mobile/models/wireguard_config.dart';
-import 'package:luci_mobile/services/firewall_planner.dart';
 import 'package:luci_mobile/services/wireguard_keys.dart';
 import 'package:luci_mobile/services/wireguard_planner.dart';
 import 'package:luci_mobile/services/wireguard_validators.dart';
+import 'package:luci_mobile/services/wireguard_zone_planner.dart';
 import 'package:luci_mobile/state/wireguard_ui.dart';
 import 'package:luci_mobile/utils/keyboards.dart';
 import 'package:luci_mobile/widgets/platform_ui/platform_ui.dart';
@@ -247,7 +247,7 @@ class _WireGuardCreateTunnelSheetState
       ..._data.takenFirewallSections,
       for (final z in _data.zones) z.name,
     };
-    final (_, zoneName) = FirewallPlanner.uniqueWireGuardZoneName(
+    final (_, zoneName) = WireGuardZonePlanner.uniqueWireGuardZoneName(
       _name.text.trim().isEmpty ? 'wg' : _name.text.trim(),
       taken,
     );
@@ -466,7 +466,7 @@ class _WireGuardCreateTunnelSheetState
       notices.add(
         WireGuardNotice(text: l10n.wireGuardZoneExistingHint(existing.name)),
       );
-      if (FirewallPlanner.isAppOwnedZone(existing)) {
+      if (WireGuardZonePlanner.isAppOwnedZone(existing)) {
         notices.add(WireGuardNotice(text: l10n.wireGuardZoneOwnedMarker));
       }
       if (existing.looksLikeWan) {

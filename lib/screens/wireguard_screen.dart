@@ -365,10 +365,7 @@ class _WireGuardScreenState extends ConsumerState<WireGuardScreen> {
     );
   }
 
-  Future<void> _open(
-    WireGuardTunnel tunnel, {
-    Object? activationError,
-  }) async {
+  Future<void> _open(WireGuardTunnel tunnel, {Object? activationError}) async {
     final result = await pushAdaptivePage<Object?>(
       context,
       (_) => WireGuardTunnelScreen(
