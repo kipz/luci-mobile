@@ -279,6 +279,19 @@ class WireGuardPeerStatus {
 
   bool get isConfigured => origin == WireGuardPeerOrigin.configured;
 
+  /// Whether a client private key is stored for this peer (used to show the
+  /// client config/QR). The value itself is never surfaced in lists.
+  bool get hasPrivateKey =>
+      privateKey != null && privateKey!.trim().isNotEmpty;
+
+  /// Whether a preshared key is configured (the value is never surfaced).
+  bool get hasPresharedKey =>
+      presharedKey != null && presharedKey!.trim().isNotEmpty;
+
+  /// Stable identity for editing: the UCI section when configured, else the
+  /// public key.
+  String get identity => section ?? publicKey;
+
   /// Human-readable name: description, else a shortened key.
   String get displayName {
     final d = description?.trim();

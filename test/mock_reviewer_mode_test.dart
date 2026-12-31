@@ -1,14 +1,65 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:luci_mobile/models/router_capabilities.dart';
 import 'package:luci_mobile/models/wireguard_config.dart';
+import 'package:luci_mobile/screens/wireguard_add_client_screen.dart';
 import 'package:luci_mobile/services/api_service.dart';
 import 'package:luci_mobile/services/capability_service.dart';
+import 'package:luci_mobile/services/mock_auth_service.dart';
 import 'package:luci_mobile/services/package_install_service.dart';
+import 'package:luci_mobile/services/router_liveness_probe.dart';
+import 'package:luci_mobile/services/uci_changeset_service.dart';
+import 'package:luci_mobile/services/wireguard_activation.dart';
+import 'package:luci_mobile/services/wireguard_keys.dart';
+import 'package:luci_mobile/state/app_state.dart';
+import 'package:luci_mobile/state/app_state_provider.dart';
+import 'package:luci_mobile/state/apply_lock.dart';
+import 'package:luci_mobile/state/feature_providers.dart';
 import 'package:luci_mobile/state/router_session.dart';
+import 'package:luci_mobile/state/wireguard_notifier.dart';
+import 'package:luci_mobile/state/wireguard_ui.dart';
 import 'package:luci_mobile/utils/uci_values.dart';
 import 'package:luci_mobile/services/client_config_planner.dart';
 import 'package:luci_mobile/services/mock_api_service.dart';
+
+const _reviewerSession = RouterSession(
+  routerId: 'reviewer',
+  ipAddress: '192.168.1.1',
+  sysauth: 't',
+  useHttps: false,
+  token: 1,
+);
+
+class _StockAppState extends AppState {
+  _StockAppState(MockApiService api)
+    : super.forTesting(apiService: api, authService: MockAuthService());
+  @override
+  void beginCriticalSection() {}
+  @override
+  Future<void> endCriticalSection({bool refresh = true}) async {}
+}
+
+class _Caps extends CapabilityNotifier {
+  @override
+  Future<RouterCapabilities> build() async => const RouterCapabilities(
+    uciConfigs: {'network', 'firewall'},
+    features: {'firewall4': true},
+    ubusAcl: {
+      'uci': {'*'},
+      'luci.wireguard': {'*'},
+      'file': {'*'},
+    },
+    wireguardModule: WireGuardModuleState.present,
+    probedAt: null,
+  );
+}
+
+class _Reachable implements IRouterLivenessProbe {
+  const _Reachable();
+  @override
+  Future<bool> isReachable(String hostWithPort, bool useHttps) async => true;
+}
 
 /// Reviewer mode is what App Store review sees. Every gap here ships as an
 /// empty screen or a control that snaps back, so these are checked as
@@ -335,9 +386,127 @@ void main() {
     );
   });
 
+  group('stock mock reviewer addClient end to end', () {
+    test('addClient succeeds against the stock MockApiService (server key is '
+        'derived from the valid fixture private key)', () async {
+      final api = MockApiService();
+      final container = ProviderContainer(
+        overrides: [
+          appStateProvider.overrideWith((ref) => _StockAppState(api)),
+          sessionProvider.overrideWithValue(_reviewerSession),
+          capabilitiesProvider.overrideWith(_Caps.new),
+          uciChangesetServiceProvider.overrideWithValue(
+            UciChangesetService(
+              api,
+              probe: const _Reachable(),
+              delay: (_) async {},
+              clock: () => DateTime.utc(2026, 1, 1),
+            ),
+          ),
+          applyLockProvider.overrideWithValue(ApplyLock()),
+          wireguardMutationsProvider.overrideWith(
+            (ref) => WireGuardMutations(
+              ref,
+              activation: WireGuardActivation(api, delay: (_) async {}),
+              keyService: WireGuardKeyService.instance,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Live status reports the server public key derived from the fixture
+      // private key, not a placeholder.
+      final live = await api.fetchWireGuardInstances(
+        ipAddress: _reviewerSession.ipAddress,
+        sysauth: _reviewerSession.sysauth,
+        useHttps: _reviewerSession.useHttps,
+      );
+      expect(live['wg0']!.publicKey, MockApiService.mockServerPublicKey);
+
+      final tunnels = await container.read(wireguardTunnelsProvider.future);
+      final raw = tunnels.singleWhere((t) => t.name == 'wg0');
+      expect(raw.effectivePublicKey, MockApiService.mockServerPublicKey);
+      final view = WireGuardTunnel(
+        name: raw.name,
+        section: raw.section,
+        addresses: raw.addresses,
+        listenPort: raw.listenPort,
+        publicKey: raw.effectivePublicKey,
+        privateKeySet: true,
+        peers: const [],
+      );
+
+      final plan = const WireGuardAddClientPlan(
+        client: WireGuardNewClient(
+          description: 'Tablet',
+          allowedIps: ['10.10.0.5/32'],
+          endpointHost: 'vpn.example.org',
+          endpointPort: 51820,
+        ),
+        endpointHost: 'vpn.example.org',
+        endpointPort: 51820,
+        dns: '1.1.1.1',
+        clientAllowedIps: ['0.0.0.0/0', '::/0'],
+      );
+      final mutations = container.read(wireGuardMutationsProvider);
+      final result = await mutations.addClient(view, plan);
+      expect(
+        result.message,
+        isNot(contains('server public key is not available')),
+        reason: '${result.message}',
+      );
+      expect(result.clientConfig, isNotNull);
+      expect(result.clientConfig, contains('[Interface]'));
+      expect(
+        result.clientConfig,
+        contains('PublicKey = ${MockApiService.mockServerPublicKey}'),
+      );
+      expect(result.peerPublicKey, isNotNull);
+      expect(isValidWireGuardKey(result.peerPublicKey!), isTrue);
+
+      // The peer is stored in UCI with the paired private key.
+      final rawNet = await api.uciGetAll('h', 't', false, config: 'network');
+      final network = uciValuesOf(rawNet, config: 'network');
+      final stored = network.entries.firstWhere(
+        (e) =>
+            e.value is Map &&
+            e.value['description'] == 'Tablet' &&
+            e.value['.type'] == 'wireguard_wg0',
+      );
+      final storedMap = Map<String, dynamic>.from(stored.value as Map);
+      expect(storedMap['public_key'], result.peerPublicKey);
+      expect(storedMap['private_key'], isNotNull);
+      expect(
+        await WireGuardKeyService.instance.derivePublicKey(
+          storedMap['private_key'] as String,
+        ),
+        result.peerPublicKey,
+      );
+
+      // Exporting the stored config verifies the key pair and returns it.
+      final exported = await mutations.exportClient(
+        view,
+        WireGuardPeerStatus(
+          publicKey: result.peerPublicKey!,
+          section: result.peerSection,
+        ),
+      );
+      expect(exported, isNotNull);
+      expect(exported!.publicKey, result.peerPublicKey);
+    });
+  });
+
   group('mock safety and envelope', () {
-    test('mock fixture keys fail looksLikeWireGuardKey', () async {
+    test('mock fixture keys are valid deterministic test-only WireGuard keys', () async {
+      // Reviewer mode runs the real add-client, config export and key-pairing
+      // paths, so the mock fixtures must carry syntactically valid 44-char
+      // Base64 X25519 keys. They are public, fixed test constants (derived from
+      // ASCII labels, never real secrets) and must pair where a peer stores
+      // both halves. Never log the private values.
       TestWidgetsFlutterBinding.ensureInitialized();
+      final privateKeys = <String>{};
+      final publicKeys = <String>{};
       Future<void> checkKeys(dynamic node) async {
         if (node is Map) {
           for (final entry in node.entries) {
@@ -346,10 +515,12 @@ void main() {
                 entry.key == 'preshared_key') {
               final value = entry.value.toString();
               expect(
-                looksLikeWireGuardKey(value),
-                isFalse,
-                reason: 'fixture key must be fake: $value',
+                isValidWireGuardKey(value),
+                isTrue,
+                reason: 'fixture key must be a valid WireGuard key: $value',
               );
+              if (entry.key == 'public_key') publicKeys.add(value);
+              if (entry.key == 'private_key') privateKeys.add(value);
             }
             await checkKeys(entry.value);
           }
@@ -372,6 +543,34 @@ void main() {
         params: const {},
       );
       await checkKeys(live);
+
+      // The wg0 server key pair is consistent.
+      final keyService = WireGuardKeyService.instance;
+      expect(
+        await keyService.derivePublicKey(MockApiService.mockServerPrivateKey),
+        MockApiService.mockServerPublicKey,
+      );
+      // The wgclient1 peer's stored private/public halves pair (export and
+      // enter-key verification derive the public key from the private key).
+      expect(
+        await keyService.derivePublicKey(MockApiService.mockClient1PrivateKey),
+        MockApiService.mockClient1PublicKey,
+      );
+      // No fixture private key equals a fixture public key (never unpaired).
+      expect(
+        privateKeys.intersection(publicKeys),
+        isEmpty,
+        reason: 'a fixture must not expose a public key as a private key',
+      );
+      // The secrets must be redacted from model/diagnostic strings.
+      final tunnel = WireGuardConfig.parse(
+        Map<String, dynamic>.from((network as List)[1]['values'] as Map),
+      ).tunnels.first;
+      expect(tunnel.toString(), isNot(contains(tunnel.privateKey!)));
+      expect(
+        redactWireGuardSecrets(tunnel.privateKey!),
+        isNot(contains(tunnel.privateKey!)),
+      );
     });
 
     test('successful file.exec returns the structured envelope', () async {
@@ -400,6 +599,105 @@ void main() {
       );
       expect(live['wg0']!.fwmark, isNull);
     });
+  });
+
+  group('mock WireGuard live reflects confirmed state only', () {
+    test(
+      'staged peer add is not live until apply, and rollback drops it',
+      () async {
+        final api = MockApiService();
+        // Seed baseline; wg0 has no new peer.
+        await uciValues(api, 'network');
+        final before = await api.fetchWireGuardInstances(
+          ipAddress: 'h',
+          sysauth: 't',
+          useHttps: false,
+        );
+        expect(
+          before['wg0']!.peers.where((p) => p.publicKey == 'NEW_PEER_KEY'),
+          isEmpty,
+        );
+        // Stage an uncommitted peer add directly on the network overlay.
+        await api.uciAdd(
+          'h',
+          't',
+          false,
+          config: 'network',
+          type: 'wireguard_wg0',
+          values: {
+            'public_key': 'NEW_PEER_KEY',
+            'allowed_ips': ['10.10.0.9/32'],
+          },
+        );
+        // Live status must still reflect the confirmed baseline only.
+        final staged = await api.fetchWireGuardInstances(
+          ipAddress: 'h',
+          sysauth: 't',
+          useHttps: false,
+        );
+        expect(
+          staged['wg0']!.peers.where((p) => p.publicKey == 'NEW_PEER_KEY'),
+          isEmpty,
+        );
+        // Apply + rollback: live reverts too (peer is not present).
+        await api.uciApply('h', 't', false, rollback: true, timeoutSeconds: 90);
+        await api.uciRollback('h', 't', false);
+        final afterRollback = await api.fetchWireGuardInstances(
+          ipAddress: 'h',
+          sysauth: 't',
+          useHttps: false,
+        );
+        expect(
+          afterRollback['wg0']!.peers.where(
+            (p) => p.publicKey == 'NEW_PEER_KEY',
+          ),
+          isEmpty,
+        );
+        // A confirmed apply does surface it in live status.
+        await api.uciAdd(
+          'h',
+          't',
+          false,
+          config: 'network',
+          type: 'wireguard_wg0',
+          values: {
+            'public_key': 'NEW_PEER_KEY',
+            'allowed_ips': ['10.10.0.10/32'],
+          },
+        );
+        await api.uciApply('h', 't', false, rollback: true, timeoutSeconds: 90);
+        await api.uciConfirm('h', 't', false);
+        // OpenWrt 25.12.7 `renew` does not apply peer changes to the kernel;
+        // the explicit ifup fallback (what the activation service runs) does.
+        final afterConfirm = await api.fetchWireGuardInstances(
+          ipAddress: 'h',
+          sysauth: 't',
+          useHttps: false,
+        );
+        expect(
+          afterConfirm['wg0']!.peers.where(
+            (p) => p.publicKey == 'NEW_PEER_KEY',
+          ),
+          isEmpty,
+        );
+        await api.systemExec(
+          'h',
+          't',
+          false,
+          command: '/sbin/ifup',
+          params: const ['wg0'],
+        );
+        final confirmed = await api.fetchWireGuardInstances(
+          ipAddress: 'h',
+          sysauth: 't',
+          useHttps: false,
+        );
+        expect(
+          confirmed['wg0']!.peers.where((p) => p.publicKey == 'NEW_PEER_KEY'),
+          hasLength(1),
+        );
+      },
+    );
   });
 
   group('writes round-trip through the overlay', () {

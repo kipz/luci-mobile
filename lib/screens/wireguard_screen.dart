@@ -5,11 +5,11 @@ import 'package:luci_mobile/design/luci_design_system.dart';
 import 'package:luci_mobile/l10n/failure_text.dart';
 import 'package:luci_mobile/l10n/luci_localizations.dart';
 import 'package:luci_mobile/models/router_capabilities.dart';
+import 'package:luci_mobile/models/wireguard_config.dart';
 import 'package:luci_mobile/screens/wireguard_tunnel_screen.dart';
 import 'package:luci_mobile/state/feature_providers.dart';
 import 'package:luci_mobile/state/wireguard_notifier.dart';
 import 'package:luci_mobile/state/wireguard_ui.dart';
-import 'package:luci_mobile/models/wireguard_config.dart';
 import 'package:luci_mobile/widgets/luci_app_bar.dart';
 import 'package:luci_mobile/widgets/luci_feature_gate.dart';
 import 'package:luci_mobile/widgets/luci_loading_states.dart';
@@ -18,11 +18,14 @@ import 'package:luci_mobile/widgets/platform_ui/platform_ui.dart';
 import 'package:luci_mobile/widgets/platform_ui/vocabulary.dart';
 import 'package:luci_mobile/widgets/wireguard_widgets.dart';
 
-/// Read-only inspection of WireGuard tunnels and their peers.
+/// WireGuard tunnels and their peers.
 ///
 /// The list comes from `uci.get network`, enriched with live kernel status
 /// from `luci.wireguard.getWgInstances`. A live-status failure degrades to
 /// configuration-only rows instead of failing the screen.
+///
+/// When the login may manage WireGuard ([wireGuardManageProvider]), the
+/// tunnel detail offers editing; this list itself is read-only.
 class WireGuardScreen extends ConsumerStatefulWidget {
   const WireGuardScreen({super.key});
 
@@ -49,6 +52,7 @@ class _WireGuardScreenState extends ConsumerState<WireGuardScreen> {
     final manage = ref.watch(wireGuardManageProvider);
     final async = ref.watch(wireGuardOverviewProvider);
     final nowSeconds = ref.watch(wireGuardNowSecondsProvider);
+    final inactive = ref.watch(wireGuardInactiveProvider);
 
     final grouped = PlatformUiCapabilities.isIOS
         ? CupertinoColors.systemGroupedBackground.resolveFrom(context)
@@ -63,7 +67,7 @@ class _WireGuardScreenState extends ConsumerState<WireGuardScreen> {
       ),
       body: AdaptiveRefreshIndicator(
         onRefresh: _refresh,
-        child: _body(context, gate, manage, async, nowSeconds),
+        child: _body(context, gate, manage, async, nowSeconds, inactive),
       ),
     );
   }
@@ -74,6 +78,7 @@ class _WireGuardScreenState extends ConsumerState<WireGuardScreen> {
     FeatureAvailability manage,
     AsyncValue<WireGuardOverview> async,
     int Function() nowSeconds,
+    Map<String, Object> inactive,
   ) {
     final l10n = context.l10n;
     if (!gate.available) {
@@ -98,7 +103,13 @@ class _WireGuardScreenState extends ConsumerState<WireGuardScreen> {
       ),
       data: (overview) {
         if (overview.tunnels.isEmpty) {
-          return const _EmptyBody();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!manage.available) const WireGuardReadOnlyBanner(),
+              const Expanded(child: _EmptyBody()),
+            ],
+          );
         }
         final now = nowSeconds();
         return Column(
@@ -114,8 +125,8 @@ class _WireGuardScreenState extends ConsumerState<WireGuardScreen> {
               ),
             Expanded(
               child: PlatformUiCapabilities.isIOS
-                  ? _iosList(context, overview, now)
-                  : _androidList(context, overview, now),
+                  ? _iosList(context, overview, now, inactive)
+                  : _androidList(context, overview, now, inactive),
             ),
           ],
         );
@@ -127,16 +138,28 @@ class _WireGuardScreenState extends ConsumerState<WireGuardScreen> {
     BuildContext context,
     WireGuardOverview overview,
     int nowSeconds,
+    Map<String, Object> inactive,
   ) {
     return AdaptiveGroupedListView(
       physics: const AlwaysScrollableScrollPhysics(),
       separatorIndent: 16,
       itemCount: overview.tunnels.length,
-      itemBuilder: (context, i) => _TunnelRow(
-        tunnel: overview.tunnels[i],
-        nowSeconds: nowSeconds,
-        onTap: () => _open(overview.tunnels[i]),
-      ),
+      itemBuilder: (context, i) {
+        final tunnel = overview.tunnels[i];
+        final activationError = inactive[tunnel.name];
+        final unverified =
+            activationError != null &&
+            ref
+                .read(wireGuardInactiveProvider.notifier)
+                .isUnverified(tunnel.name);
+        return _TunnelRow(
+          tunnel: tunnel,
+          nowSeconds: nowSeconds,
+          notActive: activationError != null,
+          unverified: unverified,
+          onTap: () => _open(tunnel, activationError: activationError),
+        );
+      },
     );
   }
 
@@ -144,24 +167,42 @@ class _WireGuardScreenState extends ConsumerState<WireGuardScreen> {
     BuildContext context,
     WireGuardOverview overview,
     int nowSeconds,
+    Map<String, Object> inactive,
   ) {
     return ListView.separated(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: LuciSpacing.sm),
       itemCount: overview.tunnels.length,
       separatorBuilder: (_, _) => const SizedBox(height: LuciSpacing.xs),
-      itemBuilder: (context, i) => _TunnelCard(
-        tunnel: overview.tunnels[i],
-        nowSeconds: nowSeconds,
-        onTap: () => _open(overview.tunnels[i]),
-      ),
+      itemBuilder: (context, i) {
+        final tunnel = overview.tunnels[i];
+        final activationError = inactive[tunnel.name];
+        final unverified =
+            activationError != null &&
+            ref
+                .read(wireGuardInactiveProvider.notifier)
+                .isUnverified(tunnel.name);
+        return _TunnelCard(
+          tunnel: tunnel,
+          nowSeconds: nowSeconds,
+          notActive: activationError != null,
+          unverified: unverified,
+          onTap: () => _open(tunnel, activationError: activationError),
+        );
+      },
     );
   }
 
-  void _open(WireGuardTunnel tunnel) {
-    pushAdaptivePage<void>(
+  Future<void> _open(
+    WireGuardTunnel tunnel, {
+    Object? activationError,
+  }) async {
+    await pushAdaptivePage<void>(
       context,
-      (_) => WireGuardTunnelScreen(tunnelName: tunnel.name),
+      (_) => WireGuardTunnelScreen(
+        tunnelName: tunnel.name,
+        initialActivationError: activationError,
+      ),
     );
   }
 }
@@ -257,19 +298,30 @@ class _TunnelRow extends StatelessWidget {
     required this.tunnel,
     required this.nowSeconds,
     required this.onTap,
+    this.notActive = false,
+    this.unverified = false,
   });
 
   final WireGuardTunnel tunnel;
   final int nowSeconds;
   final VoidCallback onTap;
+  final bool notActive;
+  final bool unverified;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final subtitle = _summary(context, tunnel, nowSeconds);
+    final hasDescription =
+        tunnel.description != null && tunnel.description!.trim().isNotEmpty;
+    final statusLabel = notActive
+        ? (unverified
+              ? l10n.wireGuardActivationUnverifiedShort
+              : l10n.wireGuardNotActiveRetry)
+        : tunnel.statusText(context);
     return AdaptiveListRow(
-      title: tunnel.name,
-      subtitle: subtitle,
+      title: hasDescription ? tunnel.description!.trim() : tunnel.name,
+      subtitle: hasDescription ? '${tunnel.name} · $subtitle' : subtitle,
       showChevron: true,
       onTap: onTap,
       leading: Icon(
@@ -281,8 +333,8 @@ class _TunnelRow extends StatelessWidget {
             : CupertinoColors.tertiaryLabel.resolveFrom(context),
       ),
       trailing: WireGuardStatusPill(
-        label: tunnel.statusText(context),
-        active: tunnel.isUp && !tunnel.disabled,
+        label: statusLabel,
+        active: !notActive && tunnel.isUp && !tunnel.disabled,
       ),
       below: tunnel.effectivePublicKey == null
           ? null
@@ -319,16 +371,27 @@ class _TunnelCard extends StatelessWidget {
     required this.tunnel,
     required this.nowSeconds,
     required this.onTap,
+    this.notActive = false,
+    this.unverified = false,
   });
 
   final WireGuardTunnel tunnel;
   final int nowSeconds;
   final VoidCallback onTap;
+  final bool notActive;
+  final bool unverified;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final hasDescription =
+        tunnel.description != null && tunnel.description!.trim().isNotEmpty;
+    final statusLabel = notActive
+        ? (unverified
+              ? l10n.wireGuardActivationUnverifiedShort
+              : l10n.wireGuardNotActiveRetry)
+        : tunnel.statusText(context);
     return AdaptiveCard(
       margin: const EdgeInsets.symmetric(horizontal: LuciSpacing.md),
       child: AdaptivePressable(
@@ -351,15 +414,29 @@ class _TunnelCard extends StatelessWidget {
                   ),
                   const SizedBox(width: LuciSpacing.sm),
                   Expanded(
-                    child: Text(
-                      tunnel.name,
-                      style: LuciTextStyles.cardTitle(context),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          hasDescription
+                              ? tunnel.description!.trim()
+                              : tunnel.name,
+                          style: LuciTextStyles.cardTitle(context),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        if (hasDescription)
+                          Text(
+                            tunnel.name,
+                            style: LuciTextStyles.detailLabel(context),
+                          ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: LuciSpacing.sm),
                   WireGuardStatusPill(
-                    label: tunnel.statusText(context),
-                    active: tunnel.isUp && !tunnel.disabled,
+                    label: statusLabel,
+                    active: !notActive && tunnel.isUp && !tunnel.disabled,
                   ),
                 ],
               ),

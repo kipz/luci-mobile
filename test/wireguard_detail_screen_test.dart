@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:luci_mobile/models/router_capabilities.dart';
 import 'package:luci_mobile/models/wireguard_config.dart';
 import 'package:luci_mobile/screens/wireguard_tunnel_screen.dart';
+import 'package:luci_mobile/widgets/wireguard_widgets.dart';
+import 'package:luci_mobile/state/wireguard_ui.dart';
 import 'package:luci_mobile/state/feature_providers.dart';
 import 'package:luci_mobile/state/wireguard_notifier.dart';
 import 'package:luci_mobile/state/wireguard_ui.dart';
@@ -30,6 +32,7 @@ final _tunnel = WireGuardTunnel(
       section: 'wgclient1',
       interfaceSection: 'wg0',
       description: 'Phone',
+      privateKey: 'CLIENTPRIVATEKEY00000000000000000000000=',
       allowedIps: ['10.10.0.2/32'],
       endpointHost: '198.51.100.2',
       endpointPort: 51820,
@@ -164,6 +167,7 @@ void main() {
     PlatformUiCapabilities.debugIOSMajorVersionOverride = 25;
     await _pumpDetail(tester, live: _liveOk);
 
+    // Server group and one group per peer.
     expect(find.byType(AdaptiveFormSection), findsNWidgets(3));
     // iOS group headers are uppercase, as iOS Settings titles them.
     expect(find.text('SERVER'), findsOneWidget);
@@ -220,6 +224,129 @@ void main() {
       ),
     );
     expect(find.textContaining('Read-only'), findsOneWidget);
+  });
+
+  testWidgets('read-only login can open config/QR when the peer has a stored '
+      'key but cannot edit', (tester) async {
+    PlatformUiCapabilities.debugPlatformOverride = TargetPlatform.android;
+    await _pumpDetail(
+      tester,
+      live: _liveOk,
+      manage: const FeatureAvailability.unavailable(
+        UnavailableReason.noPermission,
+      ),
+    );
+    expect(find.text('Config / QR'), findsOneWidget);
+    expect(find.text('Set up config'), findsNothing);
+    expect(find.text('Edit'), findsNothing);
+  });
+
+  testWidgets('unverified activation persists through retry and survives '
+      'reopening the detail', (tester) async {
+    PlatformUiCapabilities.debugPlatformOverride = TargetPlatform.android;
+    final container = ProviderContainer(
+      overrides: [
+        featureProvider(RouterFeature.wireguardInspect)
+            .overrideWithValue(const FeatureAvailability.available()),
+        featureProvider(RouterFeature.wireguardManage)
+            .overrideWithValue(const FeatureAvailability.available()),
+        wireguardConfigProvider.overrideWith(
+          (ref) async => WireGuardConfig(tunnels: [_tunnel]),
+        ),
+        wireguardLiveProvider.overrideWith(
+          (ref) async => WireGuardLiveStatus.empty,
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    container
+        .read(wireGuardInactiveProvider.notifier)
+        .markUnverified(
+          'wg0',
+          'WireGuard interface activation could not be verified',
+        );
+    Widget app() => UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(home: WireGuardTunnelScreen(tunnelName: 'wg0')),
+    );
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final banner = tester.widget<WireGuardInactiveBanner>(
+      find.byType(WireGuardInactiveBanner),
+    );
+    expect(banner.unverified, isTrue);
+    expect(
+      find.textContaining('Could not verify that the tunnel picked up'),
+      findsWidgets,
+    );
+    // Reopen the detail from a fresh widget tree: the persisted unverified
+    // flag (not just the error text) is reconstructed.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    final reopened = tester.widget<WireGuardInactiveBanner>(
+      find.byType(WireGuardInactiveBanner),
+    );
+    expect(reopened.unverified, isTrue);
+    expect(
+      container.read(wireGuardInactiveProvider.notifier).isUnverified('wg0'),
+      isTrue,
+    );
+  });
+
+  testWidgets('saved-but-inactive state persisted in the provider survives '
+      'reopening the detail', (tester) async {
+    PlatformUiCapabilities.debugPlatformOverride = TargetPlatform.android;
+    final container = ProviderContainer(
+      overrides: [
+        featureProvider(RouterFeature.wireguardInspect)
+            .overrideWithValue(const FeatureAvailability.available()),
+        featureProvider(RouterFeature.wireguardManage)
+            .overrideWithValue(const FeatureAvailability.available()),
+        wireguardConfigProvider.overrideWith(
+          (ref) async => WireGuardConfig(tunnels: [_tunnel]),
+        ),
+        wireguardLiveProvider.overrideWith(
+          (ref) async => WireGuardLiveStatus.empty,
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    container
+        .read(wireGuardInactiveProvider.notifier)
+        .mark('wg0', 'ifup failed');
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: WireGuardTunnelScreen(tunnelName: 'wg0'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(WireGuardInactiveBanner), findsOneWidget);
+    expect(find.textContaining('ifup failed'), findsOneWidget);
+    // Dismiss clears the persisted state; the list retry affordance follows.
+    await tester.tap(find.text('Dismiss'));
+    await tester.pumpAndSettle();
+    expect(find.byType(WireGuardInactiveBanner), findsNothing);
+    expect(
+      container.read(wireGuardInactiveProvider).containsKey('wg0'),
+      isFalse,
+    );
+  });
+
+  testWidgets('iOS 26: new server sections include regenerate row that opens '
+      'confirmation directly', (tester) async {
+    PlatformUiCapabilities.debugPlatformOverride = TargetPlatform.iOS;
+    PlatformUiCapabilities.debugIOSMajorVersionOverride = 26;
+    await _pumpDetail(tester, live: _liveOk);
+    expect(find.byType(AdaptiveFormSection), findsWidgets);
+    expect(find.text('Regenerate server keys'), findsOneWidget);
+    await tester.tap(find.text('Regenerate server keys'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Regenerate server keys'), findsWidgets);
   });
 
   testWidgets('unknown tunnel shows a not-found message', (tester) async {

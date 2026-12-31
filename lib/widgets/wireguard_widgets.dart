@@ -1,5 +1,5 @@
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 
 import 'package:luci_mobile/design/luci_design_system.dart';
 import 'package:luci_mobile/l10n/luci_localizations.dart';
@@ -22,6 +22,26 @@ String formatHandshake(
   if (difference.inHours > 0) return l10n.hoursAgo(difference.inHours);
   if (difference.inMinutes > 0) return l10n.minutesAgo(difference.inMinutes);
   return l10n.secondsAgo(difference.inSeconds);
+}
+
+/// Structured peer display name: the optional human description, plus a
+/// shortened public key fallback (max two lines, never the full raw 44-char
+/// key wrapping in a header).
+extension WireGuardPeerDisplay on WireGuardPeerStatus {
+  String get peerTitle {
+    final name = description?.trim();
+    if (name != null && name.isNotEmpty) return name;
+    return shortenedPublicKey(publicKey);
+  }
+
+  bool get hasDescriptiveName => (description?.trim() ?? '').isNotEmpty;
+}
+
+/// A public key shortened for display headers, e.g. `ABCD…WXYZ`.
+String shortenedPublicKey(String key) {
+  final trimmed = key.trim();
+  if (trimmed.length <= 14) return trimmed;
+  return '${trimmed.substring(0, 6)}…${trimmed.substring(trimmed.length - 4)}';
 }
 
 /// Persistent keepalive in seconds, or "Off" when unset/zero.
@@ -221,6 +241,75 @@ String peerTrafficText(int? rx, int? tx) {
   return '↓ ${formatBytes(rx ?? 0)}  ↑ ${formatBytes(tx ?? 0)}';
 }
 
+/// How strongly a [WireGuardNotice] warns: informational, a caution, or an
+/// error.
+enum WireGuardNoticeKind { info, warning, error }
+
+/// An inline notice for WireGuard forms and screens (firewall warnings,
+/// key-generation errors, home hints). Renders on both platforms with the
+/// theme's container colours, independent of the surrounding form section
+/// headers/footers which Android hides.
+class WireGuardNotice extends StatelessWidget {
+  const WireGuardNotice({
+    super.key,
+    required this.text,
+    this.kind = WireGuardNoticeKind.info,
+    this.icon,
+  });
+
+  final String text;
+  final WireGuardNoticeKind kind;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final (background, foreground) = switch (kind) {
+      WireGuardNoticeKind.error => (
+        scheme.errorContainer.withValues(alpha: 0.5),
+        scheme.onErrorContainer,
+      ),
+      WireGuardNoticeKind.warning => (
+        scheme.errorContainer.withValues(alpha: 0.35),
+        scheme.onErrorContainer,
+      ),
+      WireGuardNoticeKind.info => (
+        scheme.surfaceContainerHighest,
+        scheme.onSurfaceVariant,
+      ),
+    };
+    final defaultIcon = switch (kind) {
+      WireGuardNoticeKind.error => Icons.error_outline,
+      WireGuardNoticeKind.warning => Icons.warning_amber_rounded,
+      WireGuardNoticeKind.info => Icons.info_outline,
+    };
+    return Semantics(
+      container: true,
+      child: Container(
+        padding: const EdgeInsets.all(LuciSpacing.sm + 4),
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon ?? defaultIcon, size: 20, color: foreground),
+            const SizedBox(width: LuciSpacing.sm),
+            Expanded(
+              child: Text(
+                text,
+                style: LuciTextStyles.cardSubtitle(context)
+                    .copyWith(color: foreground),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Shared read-only notice banner used by the list and detail screens when
 /// the login cannot change WireGuard configuration.
 class WireGuardReadOnlyBanner extends StatelessWidget {
@@ -361,6 +450,133 @@ class WireGuardLiveStatusBanner extends StatelessWidget {
           onPressed: () {},
         ),
       ],
+    );
+  }
+}
+
+/// Shown after an apply that was confirmed on the router but whose activation
+/// did not take effect (saved but not active). Offers a retry of activation;
+/// the config is on disk already, so this cannot be auto-reverted.
+class WireGuardInactiveBanner extends StatelessWidget {
+  const WireGuardInactiveBanner({
+    super.key,
+    required this.onRetry,
+    this.onDismiss,
+    this.detail,
+    this.busy = false,
+    this.unverified = false,
+  });
+
+  final VoidCallback onRetry;
+  final VoidCallback? onDismiss;
+  final String? detail;
+  final bool busy;
+
+  /// The reload command succeeded but live state could not be read to verify
+  /// it: the change is saved and may already be active, but the app cannot
+  /// claim it is ready. Treated like inactive (retry/verify later).
+  final bool unverified;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final detailText = detail?.trim();
+    final hasDetail = detailText != null && detailText.isNotEmpty;
+    return Semantics(
+      container: true,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(
+          LuciSpacing.md,
+          LuciSpacing.sm,
+          LuciSpacing.md,
+          0,
+        ),
+        padding: const EdgeInsets.all(LuciSpacing.sm + 4),
+        decoration: BoxDecoration(
+          color: scheme.errorContainer.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.sync_problem,
+                  size: 20,
+                  color: scheme.onErrorContainer,
+                ),
+                const SizedBox(width: LuciSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        unverified
+                            ? l10n.wireGuardActivationUnverified
+                            : l10n.wireGuardSavedNotActive,
+                        style: LuciTextStyles.cardSubtitle(context)
+                            .copyWith(color: scheme.onErrorContainer),
+                      ),
+                      if (hasDetail) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          detailText,
+                          style: LuciTextStyles.cardSubtitle(context)
+                              .copyWith(color: scheme.onErrorContainer),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: LuciSpacing.xs),
+            Wrap(
+              spacing: LuciSpacing.xs,
+              runSpacing: LuciSpacing.xs,
+              children: [
+                Semantics(
+                  label: l10n.wireGuardRetryActivation,
+                  button: true,
+                  enabled: !busy,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AdaptiveButton(
+                        onPressed: busy ? null : onRetry,
+                        label: l10n.wireGuardRetryActivation,
+                        busy: busy,
+                        style: AdaptiveButtonStyle.plain,
+                        size: AdaptiveButtonSize.small,
+                        minSize: const Size(48, 48),
+                      ),
+                      if (busy) ...[
+                        const SizedBox(width: 4),
+                        const SizedBox.square(
+                          dimension: 16,
+                          child: AdaptiveProgressIndicator(strokeWidth: 2),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (onDismiss != null)
+                  AdaptiveButton(
+                    onPressed: busy ? null : onDismiss,
+                    label: l10n.dismiss,
+                    semanticLabel: l10n.dismiss,
+                    style: AdaptiveButtonStyle.plain,
+                    size: AdaptiveButtonSize.small,
+                    minSize: const Size(48, 48),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
