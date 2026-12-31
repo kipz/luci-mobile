@@ -757,7 +757,9 @@ class MockApiService implements IApiService {
         name: 'Laptop',
         endpoint: '192.168.1.150:51821',
         allowedIps: const ['10.10.0.2/32'],
-        lastHandshake: now - _random.nextInt(300) - 30,
+        // Keep this peer inside [wireGuardHandshakeFreshness] so the demo
+        // router reliably shows one connected client.
+        lastHandshake: now - _random.nextInt(60) - 30,
         transferRx: _random.nextInt(1000000),
         transferTx: _random.nextInt(500000),
         persistentKeepalive: 25,
@@ -842,6 +844,24 @@ class MockApiService implements IApiService {
   }
 
   dynamic _formatMockData(String endpoint, dynamic data) {
+    if (endpoint == 'luci.wireguard.getWgInstances' && data is Map) {
+      // The fixture records fixed handshake epochs; refresh any non-zero one
+      // to be recent so the demo peers show as connected under the
+      // freshness window instead of drifting "disconnected" as time passes.
+      final now = _getVariedTimestamp();
+      var offset = 60;
+      for (final instance in data.values) {
+        if (instance is! Map || instance['peers'] is! List) continue;
+        for (final peer in instance['peers'] as List) {
+          if (peer is! Map) continue;
+          final raw = peer['latest_handshake']?.toString() ?? '';
+          if (int.tryParse(raw) == null || int.parse(raw) <= 0) continue;
+          peer['latest_handshake'] = '${now - offset}';
+          offset += 30;
+        }
+      }
+      return data;
+    }
     if (endpoint != 'luci-rpc.getDHCPLeases' || data is! Map) return data;
 
     final leases = <Map<String, dynamic>>[];

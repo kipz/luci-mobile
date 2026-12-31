@@ -1194,5 +1194,247 @@
   "wireGuardConfigOpenQr": "Tap to enlarge",
   "wireGuardPeerEndpointSection": "Peer on the router",
   "wireGuardPeerEndpointHelper": "The observed address of this client on the router; not the public endpoint used in the client config.",
-  "wireGuardTunnelNameReadOnly": "The interface name cannot be changed after the tunnel is created."
+  "wireGuardTunnelNameReadOnly": "The interface name cannot be changed after the tunnel is created.",
+  "wireGuardFullTunnelOption": "Full tunnel (0.0.0.0/0, ::/0)",
+  "wireGuardSplitTunnel": "Split tunnel",
+  "wireGuardRoutingMode": "Routing",
+  "wireGuardEndpointHints": "Endpoint hints",
+  "wireGuardEndpointSource": "Endpoint source",
+  "wireGuardRegenerateKeyPair": "Regenerate keys",
+  "wireGuardClientLabel": "Client",
+  "wireGuardClientAddedNoKey": "Client added and active. The private key was not kept on the router, so no config or QR code is shown here.",
+  "wireGuardMissingKeyActionsHint": "Go back to the peer's edit screen to enter the client's existing private key or replace the keys.",
+  "wireGuardPresharedKeyLabel": "Preshared key",
+  "wireGuardClientKeyNotKeptTitle": "No config to show",
+  "wireGuardClientKeyNotKeptHint": "The client was added, but its private key was not kept on the router, so the config and QR code cannot be shown. To show a config later, enter the client's private key or replace its keys in the peer's edit screen.",
+  "wireGuardAddTunnel": "Add tunnel",
+  "wireGuardCreateTunnel": "Create tunnel",
+  "wireGuardTunnel": "Tunnel",
+  "wireGuardTunnelInterfaceNameHint": "e.g. wg1",
+  "wireGuardTunnelInterfaceNameHelper": "1–15 letters, digits, - or _; also the network interface name",
+  "wireGuardTunnelNameRequired": "Enter an interface name",
+  "wireGuardTunnelNameInvalid": "Use 1–15 letters, digits, hyphens or underscores, starting with a letter or digit",
+  "wireGuardTunnelNameTaken": "A section named “{name}” already exists",
+  "@wireGuardTunnelNameTaken": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardServerPublicKeyHint": "Peers use this public key to identify the server. The private key stays on the router.",
+  "wireGuardGeneratingKeys": "Generating keys…",
+  "wireGuardKeygenFailed": "Couldn’t generate a server key pair. Try again.",
+  "wireGuardListenPortHelper": "UDP port the server listens on",
+  "wireGuardListenPortTaken": "Port {port} is already used by {tunnel}",
+  "@wireGuardListenPortTaken": {
+    "placeholders": {
+      "port": {
+        "type": "String"
+      },
+      "tunnel": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardFirewallZone": "Firewall zone",
+  "wireGuardZoneDedicated": "Dedicated zone (recommended)",
+  "wireGuardZoneDedicatedHint": "Creates firewall zone “{zone}” with VPN defaults (accept input, output and forward, NAT) containing only this tunnel.",
+  "@wireGuardZoneDedicatedHint": {
+    "placeholders": {
+      "zone": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardZoneExistingHint": "Adds this tunnel to the existing “{zone}” zone. Its rules and policy are kept.",
+  "@wireGuardZoneExistingHint": {
+    "placeholders": {
+      "zone": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardZoneNone": "No firewall zone",
+  "wireGuardZoneNoneWarning": "Clients will not be able to connect until this tunnel is assigned to a firewall zone and UDP port {port} is allowed. Configure it in LuCI later.",
+  "@wireGuardZoneNoneWarning": {
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardFirewallWarning": "The firewall must allow UDP port {port} and forward traffic for the zone; without it clients cannot connect.",
+  "@wireGuardFirewallWarning": {
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardZoneWanWarning": "The WAN zone faces the internet; adding a VPN interface to it can expose the router.",
+  "wireGuardTunnelCreated": "Tunnel created and active",
+  "wireGuardDeleteTunnel": "Delete tunnel",
+  "wireGuardDeleteTunnelTitle": "Delete tunnel {name}?",
+  "@wireGuardDeleteTunnelTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardDeleteTunnelWarning": "This permanently removes tunnel {name} and all of its clients (peers). Every device using it will lose access. It is removed from any firewall zone; a zone this app created for the tunnel is deleted too, while user-defined zones and rules are kept.",
+  "@wireGuardDeleteTunnelWarning": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardDelete": "Delete",
+  "wireGuardTunnelDeleted": "Tunnel deleted",
+  "wireGuardEnableTunnel": "Enable tunnel",
+  "wireGuardDisableTunnel": "Disable tunnel",
+  "wireGuardTunnelEnabled": "Tunnel enabled",
+  "wireGuardTunnelDisabled": "Tunnel disabled",
+  "wireGuardTunnelReadOnlyGate": "This account can view tunnels but cannot create or delete them.",
+  "wireGuardInvalidDescription": "Description must be 1–64 printable characters",
+  "wireGuardDuplicateAddress": "Duplicate address: {value}",
+  "@wireGuardDuplicateAddress": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardPrivacyHiddenForLifecycle": "Hidden until you resume",
+  "wireGuardZoneWanConfirmTitle": "Add tunnel to the “{zone}” zone?",
+  "wireGuardZoneWanConfirmBody": "The “{zone}” zone faces the internet. Adding this VPN tunnel to it can expose the router and let VPN clients reach other interfaces. The zone's existing rules and policy will apply to this tunnel. Continue only if you are sure.",
+  "wireGuardZoneOwnedMarker": "Created by this app",
+  "wireGuardZoneMtuFixNote": "Recommended MTU 1280 for this zone",
+  "wireGuardZoneUdpAllowNote": "The zone must have a rule allowing UDP port {port} for clients to connect.",
+  "wireGuardZoneForwardNote": "Forwarding must be allowed in the “{zone}” zone's policy for VPN traffic to reach other interfaces.",
+  "wireGuardZoneWarningConfirmLabel": "Add to zone anyway",
+  "wireGuardPlanWarningTitle": "Create the tunnel with this warning?",
+  "wireGuardDeletePending": "Deleted on the router. The tunnel may still show in live status until the router reloads it.",
+  "wireGuardConfigLoading": "Loading configuration…",
+  "@wireGuardZoneWanConfirmTitle": {
+    "placeholders": {
+      "zone": {
+        "type": "String"
+      }
+    }
+  },
+  "@wireGuardZoneWanConfirmBody": {
+    "placeholders": {
+      "zone": {
+        "type": "String"
+      }
+    }
+  },
+  "@wireGuardZoneUdpAllowNote": {
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "@wireGuardZoneForwardNote": {
+    "placeholders": {
+      "zone": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardConfigFixFieldsToShow": "Fix the highlighted fields to show the configuration and QR code.",
+  "wireGuardConfigInvalidHidden": "Configuration hidden while a field is invalid",
+  "wireGuardClientNameHelper": "Display-only name shown in this app",
+  "wireGuardClientAllowedIpsField": "Client Allowed IPs",
+  "wireGuardSplitHostBits": "Use the network address for {value} (host bits are set)",
+  "wireGuardZoneFacesInternet": "{zone} — faces internet",
+  "wireGuardZoneWanWarningPlan": "WAN zone selected: this can expose the router to the internet and the plan does not add an input rule for UDP port {port}. Confirm you accept this risk or choose another zone.",
+  "wireGuardPlanFirewallWarning": "Firewall plan warning: {warning}",
+  "wireGuardLoadingHints": "Loading endpoint hints…",
+  "wireGuardClientKeygenFailed": "Couldn’t generate a server key pair. Check the router, then try again.",
+  "wireGuardEndpointHintSourceHint": "Tap a source to fill the endpoint",
+  "wireGuardZoneNoneHintShort": "No firewall zone selected; clients cannot connect yet.",
+  "wireGuardForwardWarningShort": "Firewall must allow UDP {port} and forwarding.",
+  "wireGuardClientConfigErrorDetail": "{error}",
+  "@wireGuardSplitHostBits": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "@wireGuardZoneFacesInternet": {
+    "placeholders": {
+      "zone": {
+        "type": "String"
+      }
+    }
+  },
+  "@wireGuardZoneWanWarningPlan": {
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "@wireGuardPlanFirewallWarning": {
+    "placeholders": {
+      "warning": {
+        "type": "String"
+      }
+    }
+  },
+  "@wireGuardClientConfigErrorDetail": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardKeepStoredKey": "Keep stored key",
+  "wireGuardZoneConfirmBody": "This adds the tunnel to the existing “{zone}” zone and keeps its rules and policy. The zone's existing rules apply to this tunnel, so make sure it allows UDP port {port} and forwarding.",
+  "@wireGuardZoneConfirmBody": {
+    "placeholders": {
+      "zone": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardZoneConfirmLabel": "Add to zone",
+  "wireGuardZoneWanConfirmLabel": "Add to WAN zone anyway",
+  "wireGuardZoneUdpAllowWarning": "No rule allowing UDP port {port} was found for this zone. Clients cannot connect until one exists; the app does not modify user rules.",
+  "@wireGuardZoneUdpAllowWarning": {
+    "placeholders": {
+      "port": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardZoneForwardPolicyNote": "Forwarding is not allowed in the “{zone}” zone's policy; VPN clients cannot reach other interfaces.",
+  "@wireGuardZoneForwardPolicyNote": {
+    "placeholders": {
+      "zone": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardDnsRequiredHint": "Use the router's LAN address or another DNS server; leave empty to use the tunnel-provided DNS.",
+  "wireGuardEndpointHelper": "Hostname or IP the client connects to, with optional :port. IPv6 address goes in brackets.",
+  "wireGuardInvalidFallback": "Enter the highlighted fields correctly before continuing.",
+  "wireGuardZonesUnavailable": "Couldn't read the firewall zones, so existing zones are not listed. You can still create a dedicated zone or choose No firewall zone.",
+  "wireGuardZoneConfirmTitle": "Add tunnel to the existing “{zone}” zone?",
+  "@wireGuardZoneConfirmTitle": {
+    "placeholders": {
+      "zone": {
+        "type": "String"
+      }
+    }
+  },
+  "wireGuardMtuUseRecommended": "Use recommended MTU 1280",
+  "wireGuardNotActiveRetry": "Not active — retry",
+  "wireGuardActivationUnverifiedShort": "Unverified — retry"
 }

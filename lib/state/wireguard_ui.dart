@@ -15,6 +15,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:luci_mobile/models/firewall_config.dart';
 import 'package:luci_mobile/models/router_capabilities.dart';
 import 'package:luci_mobile/models/uci_change.dart';
 import 'package:luci_mobile/models/wireguard_config.dart';
@@ -148,6 +149,226 @@ void invalidateAfterWireGuardChange(dynamic ref) {
     // been read; invalidation is harmless either way, but a minimal provider
     // scope in tests should not break the mutation path.
   }
+  try {
+    ref.invalidate(wireGuardNetworkSectionsProvider);
+    ref.invalidate(wireGuardCreateContextProvider);
+  } catch (_) {
+    // Same as above: optional providers may not be in a minimal test scope.
+  }
+}
+
+/// Every section name present in `uci.get network` (interfaces, peers,
+/// routes, devices). Used to keep a new tunnel's named `uci.add` from
+/// colliding with an existing section and silently overwriting it.
+///
+/// Best-effort: returns an empty set when the config cannot be read (the
+/// create form still validates against the configured tunnel list).
+final wireGuardNetworkSectionsProvider = FutureProvider<Set<String>>((
+  ref,
+) async {
+  final session = ref.watch(sessionProvider);
+  final api = ref.watch(apiServiceProvider);
+  if (session == null || api == null) return const <String>{};
+  try {
+    final network = await uciConfigValues(api, session, 'network');
+    return network.keys.toSet();
+  } catch (_) {
+    return const <String>{};
+  }
+}, retry: (_, _) => null);
+
+/// Everything the create-tunnel form needs that is derived from the router
+/// state: existing firewall zones, section-name collision sets and sensible
+/// defaults (unique interface name, listen port and tunnel subnet).
+@immutable
+class WireGuardCreateContext {
+  const WireGuardCreateContext({
+    this.zones = const [],
+    this.takenNetworkSections = const {},
+    this.takenFirewallSections = const {},
+    this.config = WireGuardConfig.empty,
+    this.suggestedName = 'wg0',
+    this.suggestedListenPort = wireGuardDefaultListenPort,
+    this.suggestedAddress = '10.10.0.1/24',
+    this.zonesUnavailable = false,
+  });
+
+  /// Existing firewall zones the tunnel may join.
+  final List<FirewallZone> zones;
+
+  /// True when the firewall config could not be read: [zones] is then empty
+  /// because it is unknown, not because the router has no zones. The create
+  /// form explains this instead of silently presenting "no zones".
+  final bool zonesUnavailable;
+
+  /// Section names of `network` a new interface must avoid (already excluding
+  /// this session's pending adds).
+  final Set<String> takenNetworkSections;
+
+  /// Firewall section names and zone names an app-owned zone must avoid
+  /// (already excluding this session's pending adds).
+  final Set<String> takenFirewallSections;
+
+  /// Configured tunnels, for collision validation in the form.
+  final WireGuardConfig config;
+
+  /// First free `wg<N>` interface name.
+  final String suggestedName;
+
+  /// First free WireGuard listen port (51820, then 51821, ...).
+  final int suggestedListenPort;
+
+  /// First non-overlapping `10.<x>.0.1/24` server subnet.
+  final String suggestedAddress;
+}
+
+/// Loads [WireGuardCreateContext]: firewall zones, section collision sets and
+/// create-form defaults. Pending staged changes are consulted best-effort so
+/// a retry of a failed create can reuse the same sections.
+final wireGuardCreateContextProvider = FutureProvider<WireGuardCreateContext>((
+  ref,
+) async {
+  // Merge both configs' pending rows from ONE `uci.changes` read up front.
+  // Only read when there is a session; tests (and a signed-out scope) can
+  // still override the config/firewall providers to drive the form.
+  final session = ref.watch(sessionProvider);
+  final changes = ref.watch(uciChangesetServiceProvider);
+  // No API/session yet (signed out, or a test pumping a screen without one):
+  // nothing to read, so don't queue delayed mock calls that would race the
+  // widget tree's disposal.
+  if (session == null || ref.watch(apiServiceProvider) == null) {
+    return const WireGuardCreateContext();
+  }
+  UciChangeSet? pendingNetwork;
+  UciChangeSet? pendingFirewall;
+  if (changes != null) {
+    try {
+      final pending = await changes.pending(session);
+      if (pending.isNotEmpty) {
+        pendingNetwork = pending;
+        pendingFirewall = pending;
+      }
+    } catch (_) {
+      pendingNetwork = null;
+      pendingFirewall = null;
+    }
+  }
+  // Resolve these concurrently; they are three independent reads and
+  // awaiting them serially made opening the screen take three round trips.
+  final firewallFuture = ref.read(firewallProvider.future);
+  final configFuture = ref.read(wireguardConfigProvider.future);
+  final networkSectionsFuture = ref.watch(
+    wireGuardNetworkSectionsProvider.future,
+  );
+  FirewallState firewall;
+  var zonesUnavailable = false;
+  try {
+    firewall = await firewallFuture;
+  } catch (_) {
+    firewall = const FirewallState();
+    zonesUnavailable = true;
+  }
+  WireGuardConfig config;
+  try {
+    config = await configFuture;
+  } catch (_) {
+    config = WireGuardConfig.empty;
+  }
+  final networkSections = await networkSectionsFuture;
+  final takenNetwork = WireGuardPlanner.takenNetworkSections({
+    ...networkSections,
+    for (final t in config.tunnels) ?t.section,
+  }, pendingNetwork);
+  for (final tunnel in config.tunnels) {
+    if (tunnel.section != null) takenNetwork.add(tunnel.section!);
+    if (tunnel.name.trim().isNotEmpty) takenNetwork.add(tunnel.name.trim());
+  }
+  final takenFirewall = WireGuardPlanner.takenFirewallZoneNames(
+    firewall.sectionNames,
+    firewall.zones,
+    pendingFirewall,
+  );
+  return WireGuardCreateContext(
+    zones: firewall.zones,
+    zonesUnavailable: zonesUnavailable,
+    takenNetworkSections: takenNetwork,
+    takenFirewallSections: takenFirewall,
+    config: config,
+    suggestedName: suggestTunnelName(
+      existingSections: takenNetwork,
+      tunnels: config.tunnels,
+    ),
+    suggestedListenPort: suggestListenPort(config.tunnels),
+    suggestedAddress: suggestTunnelAddress(config.tunnels),
+  );
+}, retry: (_, _) => null);
+
+/// First `wg<N>` interface name not already used by a tunnel or network
+/// section.
+String suggestTunnelName({
+  required Iterable<String> existingSections,
+  required Iterable<WireGuardTunnel> tunnels,
+}) {
+  final taken = <String>{
+    ...existingSections,
+    for (final t in tunnels) ...[
+      t.name,
+      ?t.section,
+      if (t.device != null) t.device!.trim(),
+    ],
+  };
+  for (var i = 0; ; i++) {
+    final candidate = 'wg$i';
+    if (!taken.contains(candidate)) return candidate;
+  }
+}
+
+/// First WireGuard listen port not used by an existing tunnel, starting at
+/// the conventional 51820.
+int suggestListenPort(Iterable<WireGuardTunnel> tunnels) {
+  final used = <int>{for (final t in tunnels) t.effectiveListenPort};
+  for (var port = wireGuardDefaultListenPort; port <= 65535; port++) {
+    if (!used.contains(port)) return port;
+  }
+  return wireGuardDefaultListenPort;
+}
+
+/// A default server address (`10.x.0.1/24`) whose subnet does not overlap
+/// any existing tunnel's IPv4 addresses.
+String suggestTunnelAddress(Iterable<WireGuardTunnel> tunnels) {
+  final existing = <int>[];
+  for (final tunnel in tunnels) {
+    for (final raw in tunnel.addresses) {
+      final parsed = _parseIpv4Subnet(raw);
+      if (parsed != null) existing.add(parsed);
+    }
+  }
+  bool overlaps(int subnet) {
+    for (final other in existing) {
+      if ((subnet & 0xffffff00) == (other & 0xffffff00)) return true;
+    }
+    return false;
+  }
+
+  for (var third = 10; third <= 254; third++) {
+    final host = (10 << 24) | (third << 16) | 1;
+    if (!overlaps(host)) {
+      return '10.$third.0.1/24';
+    }
+  }
+  return '10.10.0.1/24';
+}
+
+int? _parseIpv4Subnet(String cidr) {
+  final parts = cidr.trim().split('/');
+  if (parts.length != 2 || parts[1] != '24') return null;
+  final octets = parts[0].split('.');
+  if (octets.length != 4 || octets[0] != '10') return null;
+  final third = int.tryParse(octets[2]);
+  final last = int.tryParse(octets[3]);
+  if (third == null || last == null) return null;
+  if (int.tryParse(octets[1]) == null) return null;
+  return (10 << 24) | (int.parse(octets[1]) << 16) | (third << 8) | last;
 }
 
 // ---------------------------------------------------------------------------
@@ -216,6 +437,9 @@ class WireGuardMutationResult {
     this.clientConfig,
     this.peerSection,
     this.peerPublicKey,
+    this.planWarnings = const [],
+    this.udpAllowRulePresent,
+    this.udpAllowRuleNeeded = false,
   });
 
   /// The result of [applyUciOperations] (null when no operations were
@@ -257,6 +481,17 @@ class WireGuardMutationResult {
   /// the router. Lets the config/QR screen match the refreshed peer when its
   /// section name is not known.
   final String? peerPublicKey;
+
+  /// Non-fatal warnings from the create-tunnel plan (e.g. no firewall zone),
+  /// surfaced to the user after creation.
+  final List<String> planWarnings;
+
+  /// Whether the create-tunnel plan found a UDP allow rule for the listen
+  /// port (null when not applicable). The app never edits user rules; when
+  /// [udpAllowRuleNeeded] is true the UI should warn that clients cannot
+  /// connect until a rule exists.
+  final bool? udpAllowRulePresent;
+  final bool udpAllowRuleNeeded;
 
   bool get applied => outcome?.succeeded ?? false;
 
@@ -403,6 +638,45 @@ class WireGuardTunnelEdit {
   final bool? disabled;
 }
 
+/// The completed create-tunnel form: interface name, optional description,
+/// listen port, server addresses, optional MTU, the locally generated server
+/// key pair and the firewall-zone choice.
+@immutable
+class WireGuardCreateTunnelRequest {
+  const WireGuardCreateTunnelRequest({
+    required this.name,
+    required this.listenPort,
+    required this.addresses,
+    required this.privateKey,
+    required this.publicKey,
+    required this.zone,
+    this.description,
+    this.mtu,
+  });
+
+  /// Interface name (also the UCI section name for a new tunnel).
+  final String name;
+  final String? description;
+  final int listenPort;
+  final List<String> addresses;
+  final int? mtu;
+
+  /// Server private key; secret, redacted from [toString].
+  final String privateKey;
+
+  /// Server public key derived from [privateKey], shown to the user.
+  final String publicKey;
+
+  /// Firewall zone selection (`owned`, `existing` or `none`).
+  final WireGuardZoneChoice zone;
+
+  @override
+  String toString() =>
+      'WireGuardCreateTunnelRequest(name: $name, listenPort: $listenPort, '
+      'addresses: $addresses, mtu: $mtu, zone: ${zone.kind.name}:'
+      '${zone.zoneSection}, privateKey: <redacted ${privateKey.length} chars>)';
+}
+
 /// The UI-facing mutation surface for WireGuard.
 ///
 /// Default implementation plans UCI operations with [WireGuardPlanner],
@@ -474,6 +748,9 @@ class WireGuardUiMutations {
       activationError: saved && !unverified ? activationError : null,
       clientConfig: saved && outcome.verified ? clientConfig : null,
       peerSection: peerSection,
+      planWarnings: outcome.tunnelPlan?.warnings ?? const [],
+      udpAllowRulePresent: outcome.tunnelPlan?.udpAllowRulePresent,
+      udpAllowRuleNeeded: outcome.tunnelPlan?.udpAllowRuleNeeded ?? false,
     );
   }
 
@@ -1164,6 +1441,192 @@ class WireGuardUiMutations {
   /// Generates a fresh server key pair locally via the backend key service.
   /// The private key never leaves the form; only the public key is displayed.
   Future<WireGuardKeyPair> generateServerKeyPair() => _generateKeyPair();
+
+  /// Reads the full firewall state (zones, ownership markers) fresh. Null
+  /// when the firewall config could not be read; delete refuses rather than
+  /// proceeding without ownership/cleanup information.
+  Future<FirewallState?> _firewallState() async {
+    try {
+      return await ref.read(firewallProvider.future);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Set<String>> _takenFirewallZones(
+    Set<String> fallbackSectionNames,
+  ) async {
+    List<FirewallZone> zones;
+    Set<String> sectionNames;
+    try {
+      final state = await ref.read(firewallProvider.future);
+      zones = state.zones;
+      sectionNames = state.sectionNames;
+    } catch (_) {
+      zones = const [];
+      sectionNames = fallbackSectionNames;
+    }
+    final session = _session;
+    final changes = ref.read(uciChangesetServiceProvider);
+    UciChangeSet? pending;
+    if (session != null && changes != null) {
+      try {
+        pending = await changes.pending(session, config: 'firewall');
+      } catch (_) {
+        pending = null;
+      }
+    }
+    return WireGuardPlanner.takenFirewallZoneNames(
+      sectionNames,
+      zones,
+      pending,
+    );
+  }
+
+  Future<Set<String>> _takenNetworkSections(WireGuardConfig config) async {
+    Set<String> names;
+    try {
+      names = await ref.read(wireGuardNetworkSectionsProvider.future);
+    } catch (_) {
+      names = const {};
+    }
+    final session = _session;
+    final changes = ref.read(uciChangesetServiceProvider);
+    UciChangeSet? pending;
+    if (session != null && changes != null) {
+      try {
+        pending = await changes.pending(session, config: 'network');
+      } catch (_) {
+        pending = null;
+      }
+    }
+    final taken = WireGuardPlanner.takenNetworkSections(names, pending);
+    for (final tunnel in config.tunnels) {
+      if (tunnel.section != null) taken.add(tunnel.section!);
+      if (tunnel.name.trim().isNotEmpty) taken.add(tunnel.name.trim());
+    }
+    return taken;
+  }
+
+  /// Creates a WireGuard tunnel (network interface plus the selected firewall
+  /// zone operations) and activates it after a confirmed apply.
+  ///
+  /// Delegates to the backend [WireGuardMutations.createTunnel], which reads
+  /// the network/firewall config, plans the cross-config batch, applies it
+  /// through `applyUciOperations` and activates the new interface.
+  Future<WireGuardMutationResult> createTunnel(
+    WireGuardCreateTunnelRequest request, {
+    void Function(ApplyPhase phase, Duration remaining)? onPhase,
+    BuildContext? context,
+  }) async {
+    try {
+      // The backend create flow reads the network/firewall configs itself and
+      // merges pending adds into its collision sets, so it works with a live
+      // session even when the screen was opened without preloading the
+      // create-context providers. The tunnel list is only needed for
+      // validation and the firewall section names are passed as a hint.
+      final existing = <WireGuardTunnel>[];
+      try {
+        existing.addAll(await ref.read(wireguardTunnelsProvider.future));
+      } catch (_) {
+        // Best effort; validation still rejects invalid forms.
+      }
+      final config = WireGuardConfig(tunnels: existing);
+      final takenNetwork = await _takenNetworkSections(config);
+      final takenFirewall = await _takenFirewallZones(const {});
+      final form = WireGuardTunnelForm(
+        name: request.name.trim(),
+        description: request.description,
+        listenPort: request.listenPort,
+        addresses: request.addresses,
+        mtu: request.mtu,
+        privateKey: request.privateKey,
+      );
+      // The submitted public key must derive from the private key: the UI
+      // showed it to the user, so a mismatch must be rejected before staging.
+      final pairCheck = await WireGuardPlanner.validateServerKeyPairDerived(
+        privateKey: request.privateKey,
+        publicKey: request.publicKey,
+        keyService: _keyService,
+      );
+      if (!pairCheck.isValid) {
+        return WireGuardMutationResult(
+          message:
+              'WireGuard server key validation failed: '
+              '${pairCheck.errors.join(' ')}',
+        );
+      }
+      // Validate before staging anything so an invalid form never reaches
+      // the router (and never leaks a generated key).
+      final validation = WireGuardPlanner.validateCreateTunnel(
+        form,
+        config: config,
+        takenSections: takenNetwork,
+      );
+      if (!validation.isValid) {
+        return WireGuardMutationResult(
+          message:
+              'WireGuard create validation failed: '
+              '${validation.errors.join(' ')}',
+        );
+      }
+      // The backend re-reads network and firewall configs under its own
+      // planning step (fresh section names) before staging; the adapter's
+      // snapshot here is a validation hint only, never authoritative.
+      final outcome = await _mutations.createTunnel(
+        form: form,
+        zone: request.zone,
+        takenFirewallSections: takenFirewall,
+        context: context?.mounted == true ? context : null,
+        onPhase: onPhase,
+      );
+      return _fromOutcome(outcome);
+    } catch (e) {
+      return WireGuardMutationResult(message: _message(e));
+    }
+  }
+
+  /// Deletes a configured tunnel: its interface, every peer section and its
+  /// firewall zone membership (an app-owned zone that contains only this
+  /// tunnel is removed; user zones and rules are never deleted). After a
+  /// confirmed apply the removed interface is verified absent (live read
+  /// failure/still-live leaves the result unverified/failed so the UI can
+  /// show saved-but-inactive and retry).
+  Future<WireGuardMutationResult> deleteTunnel(
+    WireGuardTunnel tunnel, {
+    void Function(ApplyPhase phase, Duration remaining)? onPhase,
+    BuildContext? context,
+  }) async {
+    final raw = await _rawTunnel(tunnel);
+    if (raw == null || raw.section == null) return _notConfigured;
+    try {
+      // Read the firewall zones fresh: an inaccessible firewall config must
+      // fail deletion rather than silently skipping owned-zone/membership
+      // cleanup. A read failure is distinct from "no zones" (null vs []) and
+      // stops deletion before the backend is called: passing an empty list
+      // would look like a router with no zones and bypass the backend's
+      // readFailed refusal.
+      final firewallState = await _firewallState();
+      if (firewallState == null) {
+        return const WireGuardMutationResult(
+          message:
+              'Could not read the router firewall configuration; refusing to '
+              'delete a tunnel without cleaning up its firewall zone.',
+        );
+      }
+      final outcome = await _mutations.deleteTunnel(
+        tunnel: raw,
+        zones: firewallState.zones,
+        ownedMarkerSections: firewallState.ownedMarkerSections,
+        legacyInlineMarkerZones: firewallState.legacyInlineMarkerZones,
+        context: context?.mounted == true ? context : null,
+        onPhase: onPhase,
+      );
+      return _fromOutcome(outcome);
+    } catch (e) {
+      return WireGuardMutationResult(message: _message(e));
+    }
+  }
 
   /// Enables or disables an existing tunnel (`disabled` in UCI) and reloads
   /// the interface after a confirmed apply.
