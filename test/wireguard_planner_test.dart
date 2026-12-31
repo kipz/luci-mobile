@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:luci_mobile/models/firewall_config.dart';
 import 'package:luci_mobile/models/uci_change.dart';
 import 'package:luci_mobile/models/wireguard_config.dart';
 import 'package:luci_mobile/services/wireguard_planner.dart';
@@ -556,6 +557,39 @@ void main() {
     });
   });
 
+  group('tunnel create/delete forms', () {
+    test('create form keeps privateKey out of toString', () {
+      const form = WireGuardTunnelForm(name: 'wg1', privateKey: _serverPrivate);
+      expect(form.toString(), isNot(contains(_serverPrivate)));
+      expect(form.toString(), contains('<redacted'));
+      final copy = form
+          .copyWith(description: 'x')
+          .copyWith(clearPrivateKey: true);
+      expect(copy.privateKey, isNull);
+      expect(form.copyWith(description: 'x').privateKey, _serverPrivate);
+    });
+
+    test('validation errors transition to valid plan for create', () {
+      const form = WireGuardTunnelForm(
+        name: 'wg1',
+        privateKey: _serverPrivate,
+        listenPort: 51830,
+        addresses: ['10.77.0.1/24'],
+      );
+      final config = WireGuardConfig(tunnels: [_tunnel()]);
+      expect(
+        WireGuardPlanner.validateCreateTunnel(form, config: config).isValid,
+        isTrue,
+      );
+      final plan = WireGuardPlanner.planCreateTunnel(
+        config: config,
+        form: form,
+        zone: const WireGuardZoneChoice.none(),
+      );
+      expect(plan.operations.whereType<UciAdd>().single.name, 'wg1');
+    });
+  });
+
   group('next address allocation', () {
     test('IPv4 starts at .2, skips server and existing peers', () {
       final tunnel = _tunnel(
@@ -715,6 +749,68 @@ void main() {
         ops.whereType<UciRemove>().any((r) => r.option == 'private_key'),
         isTrue,
       );
+    });
+
+    test('prefix-only luci_mobile zone is not deleted on tunnel delete', () {
+      final tunnel = WireGuardTunnel(
+        name: 'wgtest0',
+        section: 'wgtest0',
+        device: 'wgtest0',
+        addresses: const ['10.99.99.1/24'],
+        peers: const [],
+      );
+      const prefixOnly = FirewallZone(
+        section: 'luci_mobile_wg_wgtest0',
+        name: 'luci_mobile_wg_wgtest0',
+        networks: ['wgtest0'],
+      );
+      final plan = WireGuardPlanner.planDeleteTunnel(
+        tunnel: tunnel,
+        zones: const [prefixOnly],
+      );
+      expect(plan.removedOwnedZoneSections, isEmpty);
+      expect(plan.updatedZoneSections, ['luci_mobile_wg_wgtest0']);
+      // Removes membership option only, never the zone section itself.
+      final fwRemoves = plan.operations
+          .whereType<UciRemove>()
+          .where((op) => op.config == 'firewall')
+          .toList();
+      expect(fwRemoves, hasLength(1));
+      expect(fwRemoves.single.section, 'luci_mobile_wg_wgtest0');
+      expect(fwRemoves.single.option, 'network');
+    });
+
+    test('planCreateTunnel exposes UDP allow rule warning when absent', () {
+      final plan = WireGuardPlanner.planCreateTunnel(
+        config: WireGuardConfig.empty,
+        form: const WireGuardTunnelForm(
+          name: 'wgtest0',
+          listenPort: 51829,
+          addresses: ['10.99.99.1/24'],
+          privateKey: _serverPrivate,
+        ),
+        zone: const WireGuardZoneChoice.existingConfirmed('cfgw'),
+        zones: const [
+          FirewallZone(
+            section: 'cfgw',
+            name: 'wg',
+            input: 'ACCEPT',
+            output: 'ACCEPT',
+            forward: 'ACCEPT',
+            networks: ['wg0'],
+          ),
+        ],
+        firewallValues: {
+          'cfgw': {
+            '.type': 'zone',
+            '.name': 'cfgw',
+            'name': 'wg',
+            'network': ['wg0'],
+          },
+        },
+      );
+      expect(plan.udpAllowRuleNeeded, isTrue);
+      expect(plan.warnings.single, contains('UDP port 51829'));
     });
   });
 }

@@ -20,12 +20,24 @@ class FirewallState {
     this.rules = const [],
     this.routes = const [],
     this.sectionNames = const {},
+    this.ownedMarkerSections = const {},
+    this.legacyInlineMarkerZones = const {},
   });
 
   final List<FirewallZone> zones;
   final List<PortForward> forwards;
   final List<TrafficRule> rules;
   final List<StaticRoute> routes;
+
+  /// Ownership sidecar sections (`config luci_mobile_owned`) keyed by the
+  /// zone section they mark. Used to remove a sidecar when its zone is
+  /// deleted.
+  final Map<String, Set<String>> ownedMarkerSections;
+
+  /// Zone sections still carrying the legacy inline `luci_mobile_owned`
+  /// marker option (created by an earlier build), so deletion can clean it
+  /// up too.
+  final Set<String> legacyInlineMarkerZones;
 
   /// Every section in the firewall config, of any type — a new section has
   /// to avoid all of them, not just the ones this screen parses, because
@@ -77,6 +89,15 @@ final firewallProvider = FutureProvider<FirewallState>((ref) async {
     rules: FirewallPlanner.trafficRules(firewall),
     routes: FirewallPlanner.routes(network),
     sectionNames: firewall.keys.toSet(),
+    ownedMarkerSections: FirewallPlanner.ownedMarkerSections(firewall),
+    legacyInlineMarkerZones: {
+      for (final entry in firewall.entries)
+        if (entry.value is Map &&
+            (entry.value as Map).containsKey(
+              FirewallPlanner.legacyOwnedMarkerOption,
+            ))
+          entry.key,
+    },
   );
 }, retry: (_, _) => null);
 

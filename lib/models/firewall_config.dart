@@ -11,6 +11,7 @@ class FirewallZone {
     this.forward = 'REJECT',
     this.masq = false,
     this.networks = const [],
+    this.ownedByApp = false,
   });
 
   final String section;
@@ -20,6 +21,13 @@ class FirewallZone {
   final String forward;
   final bool masq;
   final List<String> networks;
+
+  /// True only when the UCI config carries an explicit ownership marker for
+  /// the zone: a separate `config luci_mobile_owned` sidecar section (with
+  /// `option section '<zone>'`) written when the app created the zone, or
+  /// the legacy inline `luci_mobile_owned=1` option from earlier builds. A
+  /// user zone that merely starts with the app prefix is not owned.
+  final bool ownedByApp;
 
   /// A zone that NATs is the one facing the internet, which is where port
   /// forwards come from by default.

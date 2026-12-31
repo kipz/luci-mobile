@@ -162,10 +162,12 @@ void main() {
     PlatformUiCapabilities.debugIOSMajorVersionOverride = 25;
     await _pumpDetail(tester, live: _liveOk);
 
-    // Server group and one group per peer.
-    expect(find.byType(AdaptiveFormSection), findsNWidgets(3));
+    // Server, the destructive Delete tunnel group, and one group per peer.
+    expect(find.byType(AdaptiveFormSection), findsNWidgets(4));
     // iOS group headers are uppercase, as iOS Settings titles them.
     expect(find.text('SERVER'), findsOneWidget);
+    expect(find.text('Delete tunnel'), findsOneWidget);
+    expect(find.text('Disable tunnel'), findsOneWidget);
     expect(find.byType(AdaptiveFormValueRow), findsWidgets);
     expect(find.textContaining(_peerKey), findsOneWidget);
   });
