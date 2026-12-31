@@ -102,11 +102,46 @@ ubus list luci-rpc
 ubus call luci-rpc getNetworkDevices '{}'
 ```
 
+### WireGuard
+
+Browsing existing WireGuard tunnels and peers needs the LuCI WireGuard module and WireGuard tools on the router (kernel module `kmod-wireguard` is pulled in as a dependency on most targets). Creating tunnels and managing clients also needs the `uci` write permissions granted by the stock LuCI admin ACL.
+
+```sh
+# OpenWrt using opkg
+opkg update
+opkg install luci-proto-wireguard wireguard-tools
+
+# OpenWrt using apk (OpenWrt 24.10+)
+apk update
+apk add luci-proto-wireguard wireguard-tools
+
+/etc/init.d/rpcd restart
+```
+
+Check that the RPC object is available:
+
+```sh
+ubus list luci.wireguard
+ubus call luci.wireguard getWgInstances '{}'
+```
+
+If `luci.wireguard` is missing, the WireGuard screen offers an in-app install action; on logins whose ACL blocks package management it shows the exact install command instead.
+
+**Activation after apply (verified on OpenWrt 25.12.7):** `uci.apply` does not reload `wireguard_<iface>` peer sections on its own. After a confirmed change the app first calls `ubus call network.interface.<iface> renew`; when renew is unavailable or denied it uses `/sbin/ifup <iface>` (or `/sbin/ifdown <iface>` when disabling/deleting). On OpenWrt 25.12.7 `renew` can return success **without** applying peer/tunnel disable/enable, peer removal or changed AllowedIPs — the kernel stays stale. The app therefore always verifies live state via `luci.wireguard.getWgInstances` and, if the expected state is not observed after renew, falls back to an explicit restart: `/sbin/ifdown <iface>` followed by `/sbin/ifup <iface>` for an active interface, or `/sbin/ifdown <iface>` when it should be inactive, then verifies again. It never restarts the whole network. If live state still does not match, the change is reported as saved but not active with a Retry activation action.
+
+**AllowedIPs on endpoint-less peers:** `luci.wireguard.getWgInstances` on OpenWrt 25.12 returns `allowed_ips: []` for peers whose live endpoint is `(none)` (typically a server-side peer that has never connected) even though the kernel/UCI have the configured AllowedIPs. Activation verification does not treat that API quirk as a mismatch: it still requires the peer to be present and verifies AllowedIPs for peers with an endpoint (or with non-empty live AllowedIPs). This is an API-only check; the app does not run `wg` over a shell.
+
+**Firewall zones and access:** a WireGuard tunnel is not reachable through the router's firewall until its interface is assigned to a firewall zone. When creating a tunnel, pick an existing zone or let the app create a dedicated zone named `luci_mobile_wg_<tunnel>` (input/output/forward `ACCEPT`, masq enabled, matching a stock LuCI WireGuard zone). Creating a dedicated zone does **not** add forwarding rules to or from other zones; add those in the app's Firewall screen if the VPN needs LAN or internet access. If you add the tunnel to an existing zone, the app only appends the interface to that zone's `network` list — the zone's policy and rules are not changed. Allow the tunnel's listen port (UDP) from the WAN side if clients connect over the internet. Deleting a tunnel removes its peers, its interface and its membership from zones, deletes an app-owned `luci_mobile_wg_*` zone when it served only that tunnel, and never deletes user-owned zones or rules. App-owned zones are marked in a separate `config luci_mobile_owned` sidecar section (`option section '<zone>'`) rather than an inline zone option, so fw4 does not log `specifies unknown option 'luci_mobile_owned'` warnings on reload; zones created by earlier builds with the inline option are still recognized and cleaned up. After a confirmed change that touched firewall config the app makes a best-effort `rc.init firewall reload`; stock ACLs may deny `rc.init` on restricted logins, and on 25.12 deleting an owned zone can leave empty nft chains until `/etc/init.d/firewall reload` or a firewall restart (LuCI Firewall → Restart, or `fw4 reload` over SSH) is run. On a full administrator login (which includes the system-config ACL) the app triggers the reload automatically.
+
+**Safety:** creating or deleting a tunnel writes both `/etc/config/network` and `/etc/config/firewall`. Before changing firewall or network settings from a phone, back up the router (`sysupgrade -b` or a copy of `/etc/config/network` and `/etc/config/firewall`) and keep an out-of-band way to reach it. If the router's ACL denies `uci.rollback`, an unconfirmed apply stays committed — the app warns about this while applying; if you are changing the path you are connected through, test from a connection that does not depend on the change. On OpenWrt 25.12.7 stock routers `uci.rollback` is not granted in the default ACL set; the capability check reports it as unchecked and the apply is committed immediately rather than promising a rollback that will not happen.
+
 ## Troubleshooting
 
 - If the app cannot connect, open the same router address in a browser and check the scheme, port, firewall, and VPN route.
 - If login fails, verify the username, password, and administrator permissions in LuCI.
 - If the dashboard is empty, install the RPC modules above, restart `rpcd`, and run the two `ubus` checks.
+- If WireGuard tunnels are listed but cannot be edited or created, install `luci-proto-wireguard` and `wireguard-tools` as described above, restart `rpcd`, and check `ubus list luci.wireguard`.
+- If a WireGuard client cannot connect, confirm the tunnel is assigned to a firewall zone, the listen port is allowed for UDP, and any needed zone forwarding rules exist (the app does not create cross-zone forwards).
 - If login or the dashboard times out even though LuCI works in a browser, the router's LuCI may stall on parallel requests ([openwrt/luci#9091](https://github.com/openwrt/luci/issues/9091)). Limit uhttpd to one request at a time:
 
   ```sh

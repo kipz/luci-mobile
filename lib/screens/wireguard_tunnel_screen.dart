@@ -28,8 +28,8 @@ typedef _Field = ({String label, String value, bool selectable});
 
 /// Detail for one WireGuard tunnel: server settings and every peer with its
 /// configured and live fields. When the login may manage WireGuard, offers
-/// Add client, edit tunnel, regenerate server keys and per-peer edit/delete
-/// (via the peer sheet) and Show config/QR.
+/// Add client, edit tunnel, regenerate server keys, enable/disable, delete
+/// tunnel and per-peer edit/delete (via the peer sheet) and Show config/QR.
 class WireGuardTunnelScreen extends ConsumerStatefulWidget {
   const WireGuardTunnelScreen({
     super.key,
@@ -304,6 +304,64 @@ class _WireGuardTunnelScreenState extends ConsumerState<WireGuardTunnelScreen> {
     return '';
   }
 
+  Future<void> _deleteTunnel(
+    WireGuardTunnelView tunnel,
+    BuildContext context,
+  ) async {
+    if (_busy) return;
+    final l10n = context.l10n;
+    final confirmed = await AdaptiveAlertDialog.confirm(
+      context: context,
+      title: l10n.wireGuardDeleteTunnelTitle(tunnel.name),
+      message: l10n.wireGuardDeleteTunnelWarning(tunnel.name),
+      confirmLabel: l10n.wireGuardDelete,
+      cancelLabel: l10n.cancel,
+      destructive: true,
+    );
+    if (!confirmed || !context.mounted) return;
+    final mutations = ref.read(wireGuardMutationsProvider);
+    await _runMutation(
+      context,
+      (progress) => mutations.deleteTunnel(
+        tunnel,
+        onPhase: progress.update,
+        context: context,
+      ),
+      successMessage: (_) => l10n.wireGuardTunnelDeleted,
+    );
+    final result = _lastMutationResult;
+    if (!context.mounted) return;
+    if (result != null && result.applied) {
+      ref.read(wireGuardInactiveProvider.notifier).clear(tunnel.name);
+      // The delete is saved; the kernel may still list the interface until
+      // the router reloads it. Pass the pending notice to the list, which
+      // shows it (and the refreshed list marks the tunnel if it is still
+      // reported live).
+      Navigator.of(context).maybePop('deleted');
+    }
+  }
+
+  Future<void> _setTunnelEnabled(
+    WireGuardTunnelView tunnel,
+    bool enabled,
+    BuildContext context,
+  ) async {
+    if (_busy) return;
+    final mutations = ref.read(wireGuardMutationsProvider);
+    await _runMutation(
+      context,
+      (progress) => mutations.setTunnelEnabled(
+        tunnel,
+        enabled,
+        onPhase: progress.update,
+        context: context,
+      ),
+      successMessage: (_) => enabled
+          ? context.l10n.wireGuardTunnelEnabled
+          : context.l10n.wireGuardTunnelDisabled,
+    );
+  }
+
   Future<void> _regenerateServerKeys(
     WireGuardTunnelView tunnel,
     BuildContext context,
@@ -547,6 +605,18 @@ class _WireGuardTunnelScreenState extends ConsumerState<WireGuardTunnelScreen> {
                       if (tunnel != null) _editTunnel(tunnel, context);
                     },
             ),
+          if (!readOnly)
+            LuciAppBarAction(
+              sfSymbol: 'trash',
+              materialIcon: Icons.delete_outline,
+              tooltip: l10n.wireGuardDeleteTunnel,
+              onPressed: _busy
+                  ? null
+                  : () {
+                      final tunnel = async.value;
+                      if (tunnel != null) _deleteTunnel(tunnel, context);
+                    },
+            ),
         ],
       ),
       body: AdaptiveRefreshIndicator(
@@ -666,6 +736,15 @@ class _WireGuardTunnelScreenState extends ConsumerState<WireGuardTunnelScreen> {
                 ),
               if (!readOnly) ...[
                 AdaptiveFormButtonRow(
+                  label: tunnel.disabled
+                      ? l10n.wireGuardEnableTunnel
+                      : l10n.wireGuardDisableTunnel,
+                  onPressed: _busy
+                      ? null
+                      : () =>
+                            _setTunnelEnabled(tunnel, tunnel.disabled, context),
+                ),
+                AdaptiveFormButtonRow(
                   label: l10n.wireGuardEditTunnel,
                   onPressed: _busy ? null : () => _editTunnel(tunnel, context),
                 ),
@@ -679,6 +758,18 @@ class _WireGuardTunnelScreenState extends ConsumerState<WireGuardTunnelScreen> {
               ],
             ],
           ),
+          if (!readOnly)
+            AdaptiveFormSection(
+              children: [
+                AdaptiveFormButtonRow(
+                  label: l10n.wireGuardDeleteTunnel,
+                  destructive: true,
+                  onPressed: _busy
+                      ? null
+                      : () => _deleteTunnel(tunnel, context),
+                ),
+              ],
+            ),
           for (final peer in tunnel.peers)
             AdaptiveFormSection(
               header: peer.peerTitle,
@@ -756,6 +847,31 @@ class _WireGuardTunnelScreenState extends ConsumerState<WireGuardTunnelScreen> {
                           : () => _editTunnel(tunnel, context),
                       label: l10n.wireGuardEditTunnel,
                       style: AdaptiveButtonStyle.plain,
+                      size: AdaptiveButtonSize.small,
+                      minSize: const Size(48, 48),
+                    ),
+                    AdaptiveButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _setTunnelEnabled(
+                              tunnel,
+                              tunnel.disabled,
+                              context,
+                            ),
+                      label: tunnel.disabled
+                          ? l10n.wireGuardEnableTunnel
+                          : l10n.wireGuardDisableTunnel,
+                      style: AdaptiveButtonStyle.plain,
+                      size: AdaptiveButtonSize.small,
+                      minSize: const Size(48, 48),
+                    ),
+                    AdaptiveButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _deleteTunnel(tunnel, context),
+                      label: l10n.wireGuardDeleteTunnel,
+                      style: AdaptiveButtonStyle.plain,
+                      color: Theme.of(context).colorScheme.error,
                       size: AdaptiveButtonSize.small,
                       minSize: const Size(48, 48),
                     ),

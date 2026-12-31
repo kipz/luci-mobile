@@ -402,6 +402,29 @@ class _TestAppState extends AppState {
   Future<void> endCriticalSection({bool refresh = true}) async {}
 }
 
+class _ControlledActivation extends WireGuardActivation {
+  _ControlledActivation(this.result) : super(MockApiService());
+
+  final WireGuardActivationResult result;
+  final List<String> activated = [];
+  Map<String, Set<String>> expectedPeers = const {};
+  Map<String, WireGuardActivationExpectation> recordedExpectations = const {};
+
+  @override
+  Future<WireGuardActivationResult> activate(
+    RouterSession session,
+    Iterable<String> interfaces, {
+    Map<String, Set<String>> expectedPeersByInterface = const {},
+    Map<String, WireGuardActivationExpectation> expectations = const {},
+    bool verify = true,
+  }) async {
+    activated.addAll(interfaces);
+    expectedPeers = expectedPeersByInterface;
+    recordedExpectations = expectations;
+    return result;
+  }
+}
+
 ProviderContainer _container(
   _RecordingApi api, {
   WireGuardActivation? activation,
@@ -603,6 +626,27 @@ void main() {
     },
   );
 
+  test('firewall batch triggers best-effort firewall reload', () async {
+    final api = _RecordingApi();
+    final container = _container(api);
+    final outcome = await container.read(wireguardMutationsProvider).apply(
+      const [UciRemove('firewall', section: 'luci_mobile_wg_wgtest0')],
+    );
+    expect(outcome.saved, isTrue);
+    expect(api.calls, contains('rc:firewall.reload'));
+  });
+
+  test('firewall reload denial does not fail a confirmed change', () async {
+    final api = _RecordingApi()..rcInitError = Exception('permission denied');
+    final container = _container(api);
+    final outcome = await container.read(wireguardMutationsProvider).apply(
+      const [UciRemove('firewall', section: 'luci_mobile_wg_wgtest0')],
+    );
+    expect(outcome.saved, isTrue);
+    expect(outcome.active, isTrue);
+    expect(api.calls, contains('rc:firewall.reload'));
+  });
+
   test('activation failure yields savedButInactive', () async {
     final api = _RecordingApi()
       ..renewError = const RpcException(
@@ -651,5 +695,656 @@ void main() {
     // A second read after invalidation triggers a fresh fetch.
     container.read(wireguardConfigProvider);
     expect(container, isNotNull);
+  });
+
+  group('createTunnel', () {
+    const privateKey = 'SERVERprivatekeyAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+    const newTunnelForm = WireGuardTunnelForm(
+      name: 'wgtest0',
+      description: 'Test VPN',
+      listenPort: 51829,
+      addresses: ['10.99.99.1/24'],
+      mtu: 1420,
+      privateKey: privateKey,
+    );
+
+    _RecordingApi baseApi() => _RecordingApi()
+      ..liveOverride = {
+        'wg0': const WireGuardLiveInstance(
+          name: 'wg0',
+          publicKey: 'SERVERpublickeyAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+          listenPort: 51820,
+          peers: [WireGuardLivePeer(publicKey: _peerPublic)],
+        ),
+        'wgtest0': const WireGuardLiveInstance(
+          name: 'wgtest0',
+          listenPort: 51829,
+        ),
+      };
+
+    test(
+      'owned zone: confirmed apply + activation, invalidates providers',
+      () async {
+        final api = baseApi();
+        final container = _container(api);
+        final outcome = await container
+            .read(wireguardMutationsProvider)
+            .createTunnel(
+              form: newTunnelForm,
+              zone: const WireGuardZoneChoice.owned(),
+            );
+
+        expect(outcome.saved, isTrue);
+        expect(outcome.active, isTrue);
+        expect(outcome.verified, isTrue);
+        expect(outcome.savedButInactive, isFalse);
+        expect(outcome.tunnelPlan, isNotNull);
+        expect(outcome.tunnelPlan!.zoneKind, WireGuardZoneKind.owned);
+        expect(outcome.tunnelPlan!.zoneSection, 'luci_mobile_wg_wgtest0');
+        expect(
+          outcome.activation!.interfaces.single.stage,
+          WireGuardActivationStage.activated,
+        );
+        expect(outcome.activation!.interfaces.single.verified, isTrue);
+
+        // Cross-config batch: network interface add + firewall zone add.
+        expect(api.calls, contains('add:network.interface:wgtest0'));
+        expect(api.calls, contains('add:firewall.zone:luci_mobile_wg_wgtest0'));
+        expect(api.calls, contains('apply:rollback=true'));
+        expect(api.calls, contains('confirm'));
+        expect(api.calls, contains('ubus:network.interface.wgtest0.renew'));
+        expect(
+          api.calls.indexOf('confirm'),
+          lessThan(api.calls.indexOf('ubus:network.interface.wgtest0.renew')),
+        );
+        // No public_key stored; private_key written.
+        final networkAdd = api.stagedByConfig['network']!.firstWhere(
+          (r) =>
+              r.length >= 2 &&
+              r[0] == 'set' &&
+              r[1] == 'wgtest0' &&
+              r[2] == 'interface',
+        );
+        expect(networkAdd, ['set', 'wgtest0', 'interface']);
+        final raw = api.stagedByConfig['network']!;
+        expect(
+          raw.any(
+            (r) =>
+                r[0] == 'set' &&
+                r[1] == 'wgtest0' &&
+                r[2] == 'private_key' &&
+                r[3] == normalizeWireGuardPrivateKey(privateKey),
+          ),
+          isTrue,
+        );
+        expect(
+          raw.any(
+            (r) => r[0] == 'set' && r[1] == 'wgtest0' && r[2] == 'public_key',
+          ),
+          isFalse,
+        );
+        expect(
+          raw.any(
+            (r) =>
+                r[0] == 'list-add' &&
+                r[1] == 'wgtest0' &&
+                r[2] == 'addresses' &&
+                r[3] == '10.99.99.1/24',
+          ),
+          isTrue,
+        );
+        final fw = api.stagedByConfig['firewall']!;
+        expect(
+          fw.any(
+            (r) =>
+                r[0] == 'set' &&
+                r[1] == 'luci_mobile_wg_wgtest0' &&
+                r[2] == 'zone',
+          ),
+          isTrue,
+        );
+        expect(
+          fw.any(
+            (r) =>
+                r[0] == 'list-add' &&
+                r[1] == 'luci_mobile_wg_wgtest0' &&
+                r[2] == 'network' &&
+                r[3] == 'wgtest0',
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test('existing zone: adds membership preserving other networks', () async {
+      final api = baseApi()
+        ..uciOverrides['network'] = {
+          'wg0': {
+            '.type': 'interface',
+            '.name': 'wg0',
+            'proto': 'wireguard',
+            'listen_port': '51820',
+            'addresses': ['10.10.0.1/24'],
+          },
+        }
+        ..uciOverrides['firewall'] = {
+          'cfg02dc81': {
+            '.type': 'zone',
+            '.name': 'cfg02dc81',
+            'name': 'lan',
+            'input': 'ACCEPT',
+            'output': 'ACCEPT',
+            'forward': 'ACCEPT',
+            'network': ['lan', 'guest'],
+          },
+          'cfg03dc81': {
+            '.type': 'zone',
+            '.name': 'cfg03dc81',
+            'name': 'wan',
+            'masq': '1',
+            'network': ['wan', 'wan6'],
+          },
+        };
+      final container = _container(api);
+      final outcome = await container
+          .read(wireguardMutationsProvider)
+          .createTunnel(
+            form: newTunnelForm,
+            zone: const WireGuardZoneChoice.existingConfirmed('cfg02dc81'),
+          );
+      expect(outcome.saved, isTrue);
+      expect(outcome.tunnelPlan!.zoneSection, 'cfg02dc81');
+      expect(api.calls, contains('add:network.interface:wgtest0'));
+      expect(api.calls, contains('set:firewall.cfg02dc81:network'));
+      expect(api.calls.where((c) => c.startsWith('add:firewall')), isEmpty);
+      final fw = api.stagedByConfig['firewall']!;
+      expect(fw, anyElement(equals(['remove', 'cfg02dc81', 'network'])));
+      expect(
+        fw,
+        anyElement(equals(['list-add', 'cfg02dc81', 'network', 'lan'])),
+      );
+      expect(
+        fw,
+        anyElement(equals(['list-add', 'cfg02dc81', 'network', 'guest'])),
+      );
+      expect(
+        fw,
+        anyElement(equals(['list-add', 'cfg02dc81', 'network', 'wgtest0'])),
+      );
+      // The WAN zone is untouched.
+      expect(fw.any((r) => r.length > 1 && r[1] == 'cfg03dc81'), isFalse);
+    });
+
+    test(
+      'unconfirmed existing zone choice is rejected before staging',
+      () async {
+        final api = baseApi()
+          ..uciOverrides['network'] = {
+            'wg0': {
+              '.type': 'interface',
+              '.name': 'wg0',
+              'proto': 'wireguard',
+              'listen_port': '51820',
+              'addresses': ['10.10.0.1/24'],
+            },
+          }
+          ..uciOverrides['firewall'] = {
+            'cfg02dc81': {
+              '.type': 'zone',
+              '.name': 'cfg02dc81',
+              'name': 'lan',
+              'input': 'ACCEPT',
+              'output': 'ACCEPT',
+              'forward': 'ACCEPT',
+              'network': ['lan'],
+            },
+          };
+        final container = _container(api);
+        await expectLater(
+          container
+              .read(wireguardMutationsProvider)
+              .createTunnel(
+                form: newTunnelForm,
+                zone: const WireGuardZoneChoice.existing('cfg02dc81'),
+              ),
+          throwsArgumentError,
+        );
+        expect(api.stagedByConfig['network'] ?? const [], isEmpty);
+        expect(api.stagedByConfig['firewall'] ?? const [], isEmpty);
+      },
+    );
+
+    test('none zone: no firewall ops, warning returned', () async {
+      final api = baseApi();
+      final container = _container(api);
+      final outcome = await container
+          .read(wireguardMutationsProvider)
+          .createTunnel(
+            form: newTunnelForm,
+            zone: const WireGuardZoneChoice.none(),
+          );
+      expect(outcome.saved, isTrue);
+      expect(outcome.active, isTrue);
+      expect(api.calls.where((c) => c.contains('firewall')), isEmpty);
+      expect(outcome.tunnelPlan!.warnings, isNotEmpty);
+      expect(outcome.tunnelPlan!.zoneSection, isNull);
+    });
+
+    test('generates a server private key when the form has none', () async {
+      final api = baseApi();
+      final container = _container(api);
+      final outcome = await container
+          .read(wireguardMutationsProvider)
+          .createTunnel(
+            form: const WireGuardTunnelForm(
+              name: 'wggen0',
+              listenPort: 51831,
+              addresses: ['10.98.0.1/24'],
+            ),
+            zone: const WireGuardZoneChoice.owned(),
+          );
+      expect(outcome.saved, isTrue);
+      final set = api.stagedByConfig['network']!.firstWhere(
+        (r) =>
+            r.length >= 4 &&
+            r[0] == 'set' &&
+            r[1] == 'wggen0' &&
+            r[2] == 'private_key',
+      );
+      expect(isValidWireGuardKey(set[3]), isTrue);
+    });
+
+    test(
+      'saved but inactive when activation fails to bring interface up',
+      () async {
+        final api = baseApi()
+          ..renewError = const RpcException(
+            object: 'network.interface.wgtest0',
+            method: 'renew',
+            status: 6,
+          )
+          ..ifupError = Exception('file.exec failed: denied');
+        final container = _container(api);
+        final outcome = await container
+            .read(wireguardMutationsProvider)
+            .createTunnel(
+              form: newTunnelForm,
+              zone: const WireGuardZoneChoice.none(),
+              verifyActivation: false,
+            );
+        expect(outcome.saved, isTrue);
+        expect(outcome.active, isFalse);
+        expect(outcome.savedButInactive, isTrue);
+        expect(outcome.applyOutcome!.phase, ApplyPhase.confirmed);
+        expect(outcome.activation!.failures, hasLength(1));
+      },
+    );
+
+    test(
+      'saved but inactive when live verification never sees the interface',
+      () async {
+        final api = baseApi()
+          ..liveOverride = {
+            // Only wg0 is live: wgtest0 never came up.
+            'wg0': const WireGuardLiveInstance(name: 'wg0'),
+          };
+        final container = _container(api);
+        final outcome = await container
+            .read(wireguardMutationsProvider)
+            .createTunnel(
+              form: newTunnelForm,
+              zone: const WireGuardZoneChoice.none(),
+            );
+        expect(outcome.saved, isTrue);
+        expect(outcome.savedButInactive, isTrue);
+        expect(outcome.activation!.failures.single.verified, isTrue);
+      },
+    );
+
+    test(
+      'confirmed apply + custom activation service result is propagated',
+      () async {
+        final api = baseApi();
+        final controlled = _ControlledActivation(
+          const WireGuardActivationResult(
+            interfaces: [
+              WireGuardInterfaceActivation(
+                interfaceName: 'wgtest0',
+                stage: WireGuardActivationStage.activated,
+                method: WireGuardActivationMethod.ifup,
+                verified: true,
+              ),
+            ],
+          ),
+        );
+        final container = _container(api, activation: controlled);
+        final outcome = await container
+            .read(wireguardMutationsProvider)
+            .createTunnel(
+              form: newTunnelForm,
+              zone: const WireGuardZoneChoice.owned(),
+            );
+        expect(outcome.saved, isTrue);
+        expect(outcome.active, isTrue);
+        expect(controlled.activated, ['wgtest0']);
+        // No legacy map is passed; expectations carry an empty expected peer
+        // set for a new tunnel.
+        expect(
+          controlled.recordedExpectations['wgtest0']?.expectedPeers,
+          isEmpty,
+        );
+        // Cross-config apply includes both configs in `ours`, so staged foreign
+        // rows in either config are refused (see changeset tests).
+        expect(
+          outcome.applyOutcome!.applied.configs,
+          containsAll(['network', 'firewall']),
+        );
+      },
+    );
+
+    test('apply failure reports not saved and does not activate', () async {
+      final api = baseApi()..applyError = Exception('apply rejected');
+      final container = _container(api);
+      final outcome = await container
+          .read(wireguardMutationsProvider)
+          .createTunnel(
+            form: newTunnelForm,
+            zone: const WireGuardZoneChoice.owned(),
+          );
+      expect(outcome.saved, isFalse);
+      expect(outcome.active, isFalse);
+      expect(outcome.savedButInactive, isFalse);
+      expect(outcome.activation, isNull);
+      expect(api.calls.where((c) => c.startsWith('ubus:network')), isEmpty);
+    });
+
+    test('invalid form throws before staging anything', () async {
+      final api = baseApi();
+      final container = _container(api);
+      await expectLater(
+        container
+            .read(wireguardMutationsProvider)
+            .createTunnel(
+              form: newTunnelForm.copyWith(name: 'wg0'),
+              zone: const WireGuardZoneChoice.none(),
+            ),
+        throwsArgumentError,
+      );
+      expect(api.calls.where((c) => c.startsWith('add:')), isEmpty);
+    });
+  });
+
+  group('deleteTunnel', () {
+    final tunnel = WireGuardTunnel(
+      name: 'wgtest0',
+      section: 'wgtest0',
+      device: 'wgtest0',
+      addresses: const ['10.99.99.1/24'],
+      listenPort: 51829,
+      privateKey: 'SERVERprivatekeyAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      peers: const [
+        WireGuardPeerStatus(
+          publicKey: _peerPublic,
+          section: 'wgpeer1',
+          interfaceSection: 'wgtest0',
+          allowedIps: ['10.99.99.2/32'],
+        ),
+      ],
+    );
+
+    test(
+      'cascade removes peers, interface, zone membership and owned zone',
+      () async {
+        final api = _RecordingApi()
+          ..uciOverrides['network'] = {
+            'wgtest0': {
+              '.type': 'interface',
+              '.name': 'wgtest0',
+              'proto': 'wireguard',
+              'listen_port': '51829',
+              'addresses': ['10.99.99.1/24'],
+            },
+            'wgpeer1': {
+              '.type': 'wireguard_wgtest0',
+              '.name': 'wgpeer1',
+              'public_key': _peerPublic,
+            },
+            'lan': {'.type': 'interface', '.name': 'lan'},
+          }
+          ..uciOverrides['firewall'] = {
+            'luci_mobile_wg_wgtest0': {
+              '.type': 'zone',
+              '.name': 'luci_mobile_wg_wgtest0',
+              'name': 'luci_mobile_wg_wgtest0',
+              'network': ['wgtest0'],
+            },
+            'luci_mobile_owned_zone_luci_mobile_wg_wgtest0': {
+              '.type': 'luci_mobile_owned',
+              '.name': 'luci_mobile_owned_zone_luci_mobile_wg_wgtest0',
+              'section': 'luci_mobile_wg_wgtest0',
+            },
+            'cfg02dc81': {
+              '.type': 'zone',
+              '.name': 'cfg02dc81',
+              'name': 'lan',
+              'network': ['lan'],
+            },
+          }
+          // The removed interface is absent from live status after reload.
+          ..liveOverride = {};
+        final container = _container(api);
+        final outcome = await container
+            .read(wireguardMutationsProvider)
+            .deleteTunnel(tunnel: tunnel);
+        expect(outcome.saved, isTrue);
+        expect(outcome.active, isTrue);
+        expect(outcome.verified, isTrue);
+        expect(api.calls, contains('delete:network.wgpeer1'));
+        expect(api.calls, contains('delete:network.wgtest0'));
+        expect(api.calls, contains('delete:firewall.luci_mobile_wg_wgtest0'));
+        expect(api.calls, contains('apply:rollback=true'));
+        expect(api.calls, contains('confirm'));
+        // Deletion verifies the interface is absent from live state (after
+        // renewal) rather than assuming the reload happened.
+        expect(api.calls, contains('ubus:network.interface.wgtest0.renew'));
+        expect(
+          api.calls.indexOf('ubus:network.interface.wgtest0.renew'),
+          lessThan(api.calls.lastIndexOf('live')),
+        );
+        // The touched firewall config triggers a best-effort reload.
+        expect(api.calls, contains('rc:firewall.reload'));
+        // Unrelated LAN zone untouched.
+        expect(
+          api.stagedByConfig['firewall']!.any((r) => r[1] == 'cfg02dc81'),
+          isFalse,
+        );
+        // Interface removed after peers.
+        expect(
+          api.calls.indexOf('delete:network.wgpeer1'),
+          lessThan(api.calls.indexOf('delete:network.wgtest0')),
+        );
+      },
+    );
+
+    test(
+      'user-owned zone keeps other members, only removes membership',
+      () async {
+        final api = _RecordingApi()
+          ..uciOverrides['network'] = {
+            'wgtest0': {
+              '.type': 'interface',
+              '.name': 'wgtest0',
+              'proto': 'wireguard',
+            },
+            'wgpeer1': {
+              '.type': 'wireguard_wgtest0',
+              '.name': 'wgpeer1',
+              'public_key': _peerPublic,
+            },
+          }
+          ..uciOverrides['firewall'] = {
+            'cfg03dc81': {
+              '.type': 'zone',
+              '.name': 'cfg03dc81',
+              'name': 'vpn',
+              'network': ['wg0', 'wgtest0'],
+            },
+            'cfg04dc81': {
+              '.type': 'rule',
+              '.name': 'cfg04dc81',
+              'name': 'Allow-WireGuard',
+            },
+          };
+        final container = _container(api);
+        final outcome = await container
+            .read(wireguardMutationsProvider)
+            .deleteTunnel(tunnel: tunnel);
+        expect(outcome.saved, isTrue);
+        expect(
+          api.calls.where((c) => c.startsWith('delete:firewall')),
+          isEmpty,
+        );
+        final fw = api.stagedByConfig['firewall']!;
+        expect(fw, anyElement(equals(['remove', 'cfg03dc81', 'network'])));
+        expect(
+          fw,
+          anyElement(equals(['list-add', 'cfg03dc81', 'network', 'wg0'])),
+        );
+        expect(fw.where((r) => r.length >= 4 && r[3] == 'wgtest0'), isEmpty);
+        // Rule untouched.
+        expect(fw.any((r) => r[1] == 'cfg04dc81'), isFalse);
+      },
+    );
+
+    test('apply failure leaves saved false', () async {
+      final api = _RecordingApi()..applyError = Exception('rejected');
+      final container = _container(api);
+      final outcome = await container
+          .read(wireguardMutationsProvider)
+          .deleteTunnel(tunnel: tunnel, zones: const []);
+      expect(outcome.saved, isFalse);
+      expect(outcome.savedButInactive, isFalse);
+      expect(outcome.activation, isNull);
+    });
+
+    test('deleting a live-only tunnel throws', () async {
+      final api = _RecordingApi();
+      final container = _container(api);
+      await expectLater(
+        container
+            .read(wireguardMutationsProvider)
+            .deleteTunnel(tunnel: const WireGuardTunnel(name: 'wg0')),
+        throwsArgumentError,
+      );
+    });
+  });
+
+  group('read-failure safety', () {
+    test('deleteTunnel refuses when firewall config cannot be read', () async {
+      final api = _RecordingApi()
+        ..uciOverrides['network'] = {
+          'wgtest0': {
+            '.type': 'interface',
+            '.name': 'wgtest0',
+            'proto': 'wireguard',
+          },
+        }
+        ..failReads.add('firewall');
+      final container = _container(api);
+      final tunnel = WireGuardTunnel(
+        name: 'wgtest0',
+        section: 'wgtest0',
+        device: 'wgtest0',
+        addresses: const ['10.99.99.1/24'],
+        listenPort: 51829,
+      );
+      // Explicit `zones: null` forces the backend to re-read the firewall
+      // config itself (the adapter passes null when its own read failed) and
+      // refuse with readFailed before staging any delete.
+      await expectLater(
+        container
+            .read(wireguardMutationsProvider)
+            .deleteTunnel(tunnel: tunnel, zones: null),
+        throwsA(
+          isA<WireGuardMutationException>().having(
+            (e) => e.code,
+            'code',
+            WireGuardMutationErrorCode.readFailed,
+          ),
+        ),
+      );
+      expect(api.calls.where((c) => c.startsWith('delete:')), isEmpty);
+      expect(api.calls.where((c) => c.startsWith('apply')), isEmpty);
+    });
+
+    test('deleteTunnel refuses when network config cannot be read', () async {
+      final api = _RecordingApi()..failReads.add('network');
+      final container = _container(api);
+      final tunnel = WireGuardTunnel(
+        name: 'wgtest0',
+        section: 'wgtest0',
+        device: 'wgtest0',
+      );
+      await expectLater(
+        container.read(wireguardMutationsProvider).deleteTunnel(tunnel: tunnel),
+        throwsA(isA<WireGuardMutationException>()),
+      );
+      expect(api.calls.where((c) => c.startsWith('delete:')), isEmpty);
+    });
+
+    test('createTunnel refuses when firewall config cannot be read', () async {
+      final api = _RecordingApi()
+        ..uciOverrides['network'] = {}
+        ..failReads.add('firewall');
+      final container = _container(api);
+      await expectLater(
+        container
+            .read(wireguardMutationsProvider)
+            .createTunnel(
+              form: const WireGuardTunnelForm(
+                name: 'wgtest9',
+                listenPort: 51839,
+                addresses: ['10.97.0.1/24'],
+                privateKey: 'SERVERprivatekeyAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+              ),
+              zone: const WireGuardZoneChoice.owned(),
+            ),
+        throwsA(
+          isA<WireGuardMutationException>().having(
+            (e) => e.code,
+            'code',
+            WireGuardMutationErrorCode.readFailed,
+          ),
+        ),
+      );
+      expect(api.calls.where((c) => c.startsWith('add:')), isEmpty);
+    });
+
+    test('deleteTunnel saved-but-inactive when interface still live', () async {
+      final api = _RecordingApi()
+        ..uciOverrides['network'] = {
+          'wgtest0': {
+            '.type': 'interface',
+            '.name': 'wgtest0',
+            'proto': 'wireguard',
+          },
+        }
+        ..uciOverrides['firewall'] = {}
+        ..liveOverride = {
+          'wgtest0': const WireGuardLiveInstance(name: 'wgtest0'),
+        };
+      final container = _container(api);
+      final tunnel = WireGuardTunnel(
+        name: 'wgtest0',
+        section: 'wgtest0',
+        device: 'wgtest0',
+      );
+      final outcome = await container
+          .read(wireguardMutationsProvider)
+          .deleteTunnel(tunnel: tunnel);
+      expect(outcome.saved, isTrue);
+      expect(outcome.active, isFalse);
+      expect(outcome.savedButInactive, isTrue);
+    });
   });
 }

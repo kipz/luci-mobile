@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:luci_mobile/l10n/app_localizations_en.dart';
+import 'package:luci_mobile/models/firewall_config.dart';
 import 'package:luci_mobile/models/wireguard_config.dart';
 import 'package:luci_mobile/screens/wireguard_add_client_screen.dart';
 import 'package:luci_mobile/models/uci_change.dart';
@@ -12,6 +13,7 @@ import 'package:luci_mobile/services/uci_changeset_service.dart';
 import 'package:luci_mobile/services/wireguard_activation.dart';
 import 'package:luci_mobile/services/wireguard_keys.dart';
 import 'package:luci_mobile/services/wireguard_planner.dart';
+import 'package:luci_mobile/state/firewall_notifier.dart';
 import 'package:luci_mobile/state/wireguard_notifier.dart';
 import 'package:luci_mobile/state/wireguard_ui.dart';
 
@@ -74,6 +76,8 @@ class _NoopMutations extends WireGuardMutations {
     void Function(ApplyPhase phase, Duration remaining)? onPhase,
     bool verifyActivation = true,
     String describe = 'WireGuard change',
+    WireGuardCreateTunnelPlan? tunnelPlan,
+    WireGuardDeleteTunnelPlan? deletePlan,
     Map<String, WireGuardActivationExpectation> expectations = const {},
   }) async {
     return WireGuardMutationOutcome(
@@ -714,7 +718,330 @@ void main() {
     expect(l10n.wireGuardClientConfig, isNotEmpty);
     expect(l10n.wireGuardSavedNotActive, isNotEmpty);
     expect(l10n.wireGuardPrivateKeyWarning, isNotEmpty);
+    expect(l10n.wireGuardCreateTunnel, isNotEmpty);
+    expect(l10n.wireGuardDeleteTunnel, isNotEmpty);
+    expect(l10n.wireGuardFirewallZone, isNotEmpty);
   });
+
+  group('tunnel lifecycle adapter', () {
+    WireGuardCreateTunnelRequest request() => WireGuardCreateTunnelRequest(
+      name: 'wg1',
+      description: 'Roaming',
+      listenPort: 51821,
+      addresses: const ['10.11.0.1/24'],
+      mtu: 1420,
+      privateKey: _serverPrivate,
+      publicKey: _serverPublic,
+      zone: const WireGuardZoneChoice.owned(),
+    );
+
+    test(
+      'createTunnel delegates to backend with validated form and zone',
+      () async {
+        await _initFixtures();
+        late _RecordingLifecycleMutations mutations;
+        final c = ProviderContainer(
+          overrides: [
+            wireguardTunnelsProvider.overrideWith((ref) async => [_tunnel]),
+            wireguardConfigProvider.overrideWith(
+              (ref) async => WireGuardConfig(tunnels: [_tunnel]),
+            ),
+            wireguardLiveProvider.overrideWith(
+              (ref) async => WireGuardLiveStatus.empty,
+            ),
+            wireGuardNetworkSectionsProvider.overrideWith(
+              (ref) async => {'wg0'},
+            ),
+            firewallProvider.overrideWith(
+              (ref) async => const FirewallState(sectionNames: {'cfg02dc81'}),
+            ),
+            wireguardMutationsProvider.overrideWith((ref) {
+              mutations = _RecordingLifecycleMutations(ref);
+              return mutations;
+            }),
+          ],
+        );
+        addTearDown(c.dispose);
+        c.read(wireguardMutationsProvider);
+        final adapter = WireGuardUiMutations(
+          c.read(Provider<Ref>((ref) => ref)),
+        );
+        final result = await adapter.createTunnel(request());
+        expect(result.applied, isTrue);
+        expect(mutations.createCalls, 1);
+        expect(mutations.createdForm?.name, 'wg1');
+        expect(mutations.createdForm?.description, 'Roaming');
+        expect(mutations.createdForm?.listenPort, 51821);
+        expect(mutations.createdForm?.addresses, ['10.11.0.1/24']);
+        expect(mutations.createdForm?.mtu, 1420);
+        expect(mutations.createdForm?.privateKey, _serverPrivate);
+        expect(mutations.createdZone?.kind, WireGuardZoneKind.owned);
+      },
+    );
+
+    test(
+      'createTunnel rejects an invalid request before the backend',
+      () async {
+        await _initFixtures();
+        late _RecordingLifecycleMutations mutations;
+        final c = ProviderContainer(
+          overrides: [
+            wireguardTunnelsProvider.overrideWith((ref) async => [_tunnel]),
+            wireguardConfigProvider.overrideWith(
+              (ref) async => WireGuardConfig(tunnels: [_tunnel]),
+            ),
+            wireguardLiveProvider.overrideWith(
+              (ref) async => WireGuardLiveStatus.empty,
+            ),
+            wireGuardNetworkSectionsProvider.overrideWith(
+              (ref) async => {'wg0'},
+            ),
+            firewallProvider.overrideWith((ref) async => const FirewallState()),
+            wireguardMutationsProvider.overrideWith((ref) {
+              mutations = _RecordingLifecycleMutations(ref);
+              return mutations;
+            }),
+          ],
+        );
+        addTearDown(c.dispose);
+        c.read(wireguardMutationsProvider);
+        final adapter = WireGuardUiMutations(
+          c.read(Provider<Ref>((ref) => ref)),
+        );
+        // Collides with the existing wg0 listen port.
+        final result = await adapter.createTunnel(request());
+        expect(result.failed, isTrue);
+        expect(mutations.createCalls, 0);
+      },
+    );
+
+    test(
+      'deleteTunnel delegates with firewall zones and no activation',
+      () async {
+        await _initFixtures();
+        late _RecordingLifecycleMutations mutations;
+        final c = ProviderContainer(
+          overrides: [
+            wireguardTunnelsProvider.overrideWith((ref) async => [_tunnel]),
+            wireguardConfigProvider.overrideWith(
+              (ref) async => WireGuardConfig(tunnels: [_tunnel]),
+            ),
+            wireguardLiveProvider.overrideWith(
+              (ref) async => WireGuardLiveStatus.empty,
+            ),
+            firewallProvider.overrideWith(
+              (ref) async => const FirewallState(
+                zones: [
+                  FirewallZone(
+                    section: 'luci_mobile_wg_wg0',
+                    name: 'luci_mobile_wg_wg0',
+                    networks: ['wg0'],
+                  ),
+                ],
+                ownedMarkerSections: {
+                  'luci_mobile_wg_wg0': {
+                    'luci_mobile_owned_zone_luci_mobile_wg_wg0',
+                  },
+                },
+              ),
+            ),
+            wireguardMutationsProvider.overrideWith((ref) {
+              mutations = _RecordingLifecycleMutations(ref);
+              return mutations;
+            }),
+          ],
+        );
+        addTearDown(c.dispose);
+        c.read(wireguardMutationsProvider);
+        final adapter = WireGuardUiMutations(
+          c.read(Provider<Ref>((ref) => ref)),
+        );
+        final view = WireGuardTunnelView(
+          name: 'wg0',
+          section: 'wg0',
+          addresses: const ['10.10.0.1/24'],
+          listenPort: 51820,
+        );
+        final result = await adapter.deleteTunnel(view);
+        expect(result.applied, isTrue);
+        expect(mutations.deleteCalls, 1);
+        expect(mutations.deletedTunnel?.name, 'wg0');
+        expect(mutations.deletedZones?.single.section, 'luci_mobile_wg_wg0');
+        expect(mutations.deletedMarkerSections?['luci_mobile_wg_wg0'], {
+          'luci_mobile_owned_zone_luci_mobile_wg_wg0',
+        });
+      },
+    );
+
+    test('deleteTunnel fails with a message and does not call the backend when '
+        'the firewall config cannot be read', () async {
+      await _initFixtures();
+      late _RecordingLifecycleMutations mutations;
+      final c = ProviderContainer(
+        overrides: [
+          wireguardTunnelsProvider.overrideWith((ref) async => [_tunnel]),
+          wireguardConfigProvider.overrideWith(
+            (ref) async => WireGuardConfig(tunnels: [_tunnel]),
+          ),
+          wireguardLiveProvider.overrideWith(
+            (ref) async => WireGuardLiveStatus.empty,
+          ),
+          // Simulate an unreadable firewall config on the adapter read.
+          firewallProvider.overrideWith(
+            (ref) async => throw Exception('firewall read failed'),
+          ),
+          wireguardMutationsProvider.overrideWith((ref) {
+            mutations = _RecordingLifecycleMutations(ref);
+            return mutations;
+          }),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.read(wireguardMutationsProvider);
+      final adapter = WireGuardUiMutations(c.read(Provider<Ref>((ref) => ref)));
+      final view = WireGuardTunnelView(
+        name: 'wg0',
+        section: 'wg0',
+        addresses: const ['10.10.0.1/24'],
+        listenPort: 51820,
+      );
+      final result = await adapter.deleteTunnel(view);
+      expect(result.failed, isTrue);
+      expect(result.message, isNotNull);
+      expect(result.message.toString().toLowerCase(), contains('firewall'));
+      // Never delegated an empty zone list that would bypass the backend's
+      // own readFailed refusal.
+      expect(mutations.deleteCalls, 0);
+    });
+
+    test('setTunnelEnabled emits the disabled option and is a no-op when '
+        'unchanged', () async {
+      await _initFixtures();
+      late _RecordingLifecycleMutations mutations;
+      final c = ProviderContainer(
+        overrides: [
+          wireguardTunnelsProvider.overrideWith((ref) async => [_tunnel]),
+          wireguardConfigProvider.overrideWith(
+            (ref) async => WireGuardConfig(tunnels: [_tunnel]),
+          ),
+          wireguardLiveProvider.overrideWith(
+            (ref) async => WireGuardLiveStatus.empty,
+          ),
+          wireguardMutationsProvider.overrideWith((ref) {
+            mutations = _RecordingLifecycleMutations(ref);
+            return mutations;
+          }),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.read(wireguardMutationsProvider);
+      c.read(wireguardMutationsProvider);
+      final adapter = WireGuardUiMutations(c.read(Provider<Ref>((ref) => ref)));
+      final view = WireGuardTunnelView(
+        name: 'wg0',
+        section: 'wg0',
+        addresses: const ['10.10.0.1/24'],
+        listenPort: 51820,
+      );
+      // Already enabled: enabling is a no-op.
+      final noop = await adapter.setTunnelEnabled(view, true);
+      expect(noop.applied, isTrue);
+      expect(mutations.applied, isEmpty);
+      // Disabling emits a set on the interface.
+      final result = await adapter.setTunnelEnabled(view, false);
+      expect(result.applied, isTrue);
+      expect(mutations.applied, hasLength(1));
+      final ops = mutations.applied.single as List<UciOperation>;
+      final set = ops.single as UciSet;
+      expect(set.section, 'wg0');
+      expect(set.values['disabled'], '1');
+    });
+  });
+}
+
+class _RecordingLifecycleMutations extends WireGuardMutations {
+  _RecordingLifecycleMutations(super.ref);
+
+  WireGuardTunnelForm? createdForm;
+  WireGuardZoneChoice? createdZone;
+  Set<String>? createdTakenFirewall;
+  WireGuardTunnel? deletedTunnel;
+  List<FirewallZone>? deletedZones;
+  int createCalls = 0;
+  int deleteCalls = 0;
+  List<dynamic> applied = [];
+
+  @override
+  Future<WireGuardMutationOutcome> createTunnel({
+    required WireGuardTunnelForm form,
+    required WireGuardZoneChoice zone,
+    Set<String> takenFirewallSections = const {},
+    BuildContext? context,
+    void Function(ApplyPhase phase, Duration remaining)? onPhase,
+    bool verifyActivation = true,
+  }) async {
+    createCalls++;
+    createdForm = form;
+    createdZone = zone;
+    createdTakenFirewall = takenFirewallSections;
+    return WireGuardMutationOutcome(
+      applyOutcome: const ApplyOutcome(
+        phase: ApplyPhase.confirmed,
+        applied: UciChangeSet.empty(),
+      ),
+      activation: WireGuardActivationResult.notNeeded,
+    );
+  }
+
+  @override
+  Future<WireGuardMutationOutcome> deleteTunnel({
+    required WireGuardTunnel tunnel,
+    List<FirewallZone>? zones,
+    Map<String, Set<String>>? ownedMarkerSections,
+    Set<String>? legacyInlineMarkerZones,
+    Set<String>? takenFirewallSections,
+    BuildContext? context,
+    void Function(ApplyPhase phase, Duration remaining)? onPhase,
+    bool verifyActivation = true,
+  }) async {
+    deleteCalls++;
+    deletedTunnel = tunnel;
+    deletedZones = zones;
+    deletedMarkerSections = ownedMarkerSections;
+    deletedLegacyMarkers = legacyInlineMarkerZones;
+    return WireGuardMutationOutcome(
+      applyOutcome: const ApplyOutcome(
+        phase: ApplyPhase.confirmed,
+        applied: UciChangeSet.empty(),
+      ),
+    );
+  }
+
+  Map<String, Set<String>>? deletedMarkerSections;
+  Set<String>? deletedLegacyMarkers;
+
+  @override
+  Future<WireGuardMutationOutcome> apply(
+    List<UciOperation> ops, {
+    Iterable<String> affectedInterfaces = const [],
+    Map<String, Set<String>> expectedPeersByInterface = const {},
+    BuildContext? context,
+    void Function(ApplyPhase phase, Duration remaining)? onPhase,
+    bool verifyActivation = true,
+    String describe = 'WireGuard change',
+    WireGuardCreateTunnelPlan? tunnelPlan,
+    WireGuardDeleteTunnelPlan? deletePlan,
+    Map<String, WireGuardActivationExpectation> expectations = const {},
+  }) async {
+    applied.add(ops);
+    return WireGuardMutationOutcome(
+      applyOutcome: const ApplyOutcome(
+        phase: ApplyPhase.confirmed,
+        applied: UciChangeSet.empty(),
+      ),
+      activation: WireGuardActivationResult.notNeeded,
+    );
+  }
 }
 
 class _RecordingMutations extends WireGuardMutations {
@@ -731,6 +1058,8 @@ class _RecordingMutations extends WireGuardMutations {
     void Function(ApplyPhase phase, Duration remaining)? onPhase,
     bool verifyActivation = true,
     String describe = 'WireGuard change',
+    WireGuardCreateTunnelPlan? tunnelPlan,
+    WireGuardDeleteTunnelPlan? deletePlan,
     Map<String, WireGuardActivationExpectation> expectations = const {},
   }) async {
     ops.add(operations);
