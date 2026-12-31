@@ -1,8 +1,14 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:luci_mobile/models/uci_change.dart';
 import 'package:luci_mobile/models/wireguard_config.dart';
+import 'package:luci_mobile/services/uci_changeset_service.dart';
+import 'package:luci_mobile/services/wireguard_keys.dart';
+import 'package:luci_mobile/services/wireguard_activation.dart';
 import 'package:luci_mobile/state/app_state_provider.dart';
+import 'package:luci_mobile/state/firewall_notifier.dart';
+import 'package:luci_mobile/state/uci_mutation.dart';
 import 'package:luci_mobile/utils/uci_values.dart';
 
 /// WireGuard read providers.
@@ -109,3 +115,185 @@ final wireguardTunnelsProvider = FutureProvider<List<WireGuardTunnel>>((
     liveUnavailable: live.unavailable,
   );
 }, retry: (_, _) => null);
+
+// ------------------------------------------------------------- mutations
+
+/// The outcome of a WireGuard mutation batch: the UCI apply result plus the
+/// post-apply activation result for the affected interface(s).
+///
+/// [applyOutcome] is null when [applyUciOperations] returned null (no API
+/// service/session, or an empty operation list). [activation] is null when
+/// nothing was applied (apply failed or returned null) or no activation was
+/// needed; when it is present and `!activation.succeeded` the configuration
+/// was saved (apply confirmed) but the interface did not reload — show
+/// "saved but not active" with a retry rather than claiming the client is
+/// ready.
+@immutable
+class WireGuardMutationOutcome {
+  const WireGuardMutationOutcome({this.applyOutcome, this.activation});
+
+  final ApplyOutcome? applyOutcome;
+  final WireGuardActivationResult? activation;
+
+  /// True when the change was committed (confirmed or unchecked commit).
+  bool get saved => applyOutcome?.phase == ApplyPhase.confirmed;
+
+  /// True when the change was saved and every affected interface activated
+  /// (including activated-but-unverified: the reload command succeeded).
+  bool get active => saved && (activation?.succeeded ?? true);
+
+  /// True when the change was saved, all affected interfaces are activated,
+  /// and live state verified the expected result. An unverified activation
+  /// (live read unavailable) is not ready.
+  bool get verified => saved && (activation?.verifiedReady ?? true);
+
+  /// True when the change was saved but activation failed: the config is
+  /// committed and must not be rolled back; retry activation.
+  bool get savedButInactive => saved && !active;
+
+  /// True when the change was saved and activation succeeded but live state
+  /// could not be read to verify it; the UI must show "saved / activation
+  /// unverified" and retry activation rather than claiming ready.
+  bool get savedUnverified => saved && active && !verified;
+
+  @override
+  String toString() =>
+      'WireGuardMutationOutcome(apply: ${applyOutcome?.phase.name}, '
+      'activation: $activation)';
+}
+
+/// Applies WireGuard UCI ops via the shared `applyUciOperations` path, then
+/// reloads the affected interface(s) and invalidates the WireGuard/firewall/
+/// dashboard providers once the apply is confirmed.
+///
+/// [affectedInterfaces] are kernel interface names (`wg0`) to reload;
+/// optional [expectedPeersByInterface] maps an interface to the peer public
+/// keys that should appear in live state after the reload.
+///
+/// [describe] labels the operation in staging/apply logs and error messages
+/// (e.g. "Create WireGuard tunnel").
+final wireguardMutationsProvider = Provider<WireGuardMutations>(
+  WireGuardMutations.new,
+);
+
+class WireGuardMutations {
+  WireGuardMutations(
+    this.ref, {
+    this.activation,
+    WireGuardKeyService? keyService,
+  });
+
+  final Ref ref;
+  final WireGuardActivation? activation;
+
+  /// Stages and applies [ops], then activates [affectedInterfaces].
+  Future<WireGuardMutationOutcome> apply(
+    List<UciOperation> ops, {
+    Iterable<String> affectedInterfaces = const [],
+    Map<String, Set<String>> expectedPeersByInterface = const {},
+    Map<String, WireGuardActivationExpectation> expectations = const {},
+    BuildContext? context,
+    void Function(ApplyPhase phase, Duration remaining)? onPhase,
+    bool verifyActivation = true,
+    String describe = 'WireGuard change',
+  }) async {
+    if (ops.isEmpty) return const WireGuardMutationOutcome();
+    // Capture the router/session this batch was planned against; an apply
+    // that lands on a different router is refused rather than applied.
+    final plannedFor = ref.read(sessionProvider);
+    final outcome = await applyUciOperations(
+      ref,
+      ops,
+      describe: describe,
+      context: context,
+      onPhase: onPhase,
+      expectedSession: plannedFor,
+    );
+    if (outcome == null) return const WireGuardMutationOutcome();
+
+    if (outcome.phase == ApplyPhase.confirmed && ref.mounted) {
+      ref.invalidate(wireguardConfigProvider);
+      ref.invalidate(wireguardLiveProvider);
+      ref.invalidate(wireguardTunnelsProvider);
+      ref.invalidate(firewallProvider);
+    }
+
+    if (outcome.phase != ApplyPhase.confirmed) {
+      return WireGuardMutationOutcome(applyOutcome: outcome);
+    }
+
+    WireGuardActivationResult? activationResult;
+    if (affectedInterfaces.isNotEmpty) {
+      // Only act on the session the operation was planned for; a re-login
+      // or router switch during the apply must not trigger renew/ifup on
+      // a different router.
+      final session = ref.read(sessionProvider);
+      final api = ref.read(apiServiceProvider);
+      if (session != null &&
+          api != null &&
+          (plannedFor == null || session.routerId == plannedFor.routerId)) {
+        final service = activation ?? WireGuardActivation(api);
+        final normalizedExpectations = <String, WireGuardActivationExpectation>{
+          for (final entry in expectations.entries)
+            entry.key.trim(): entry.value,
+        };
+        final normalizedLegacy = <String, Set<String>>{
+          for (final entry in expectedPeersByInterface.entries)
+            entry.key.trim(): entry.value,
+        };
+        final merged = <String, WireGuardActivationExpectation>{
+          ...normalizedExpectations,
+          for (final entry in normalizedLegacy.entries)
+            if (!normalizedExpectations.containsKey(entry.key))
+              entry.key: WireGuardActivationExpectation(
+                expectedPeers: entry.value,
+              ),
+        };
+        activationResult = await service.activate(
+          session,
+          affectedInterfaces,
+          expectations: merged,
+          verify: verifyActivation,
+        );
+      }
+    }
+    if (ref.mounted) {
+      ref.invalidate(wireguardConfigProvider);
+      ref.invalidate(wireguardLiveProvider);
+      ref.invalidate(wireguardTunnelsProvider);
+      ref.invalidate(firewallProvider);
+    }
+    return WireGuardMutationOutcome(
+      applyOutcome: outcome,
+      activation: activationResult,
+    );
+  }
+
+  /// Retries activation only, after a saved-but-inactive outcome.
+  ///
+  /// Does not stage or apply any UCI operation: the configuration is already
+  /// committed. Returns null when there is no session/API service.
+  Future<WireGuardActivationResult?> retryActivation(
+    Iterable<String> interfaces, {
+    Map<String, Set<String>> expectedPeersByInterface = const {},
+    Map<String, WireGuardActivationExpectation> expectations = const {},
+    bool verify = true,
+  }) async {
+    final session = ref.read(sessionProvider);
+    final api = ref.read(apiServiceProvider);
+    if (session == null || api == null) return null;
+    final service = activation ?? WireGuardActivation(api);
+    final result = await service.activate(
+      session,
+      interfaces,
+      expectedPeersByInterface: expectedPeersByInterface,
+      expectations: expectations,
+      verify: verify,
+    );
+    if (ref.mounted) {
+      ref.invalidate(wireguardLiveProvider);
+      ref.invalidate(wireguardTunnelsProvider);
+    }
+    return result;
+  }
+}
