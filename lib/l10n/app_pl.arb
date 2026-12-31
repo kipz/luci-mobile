@@ -716,7 +716,6 @@
   "wireGuardRemovePeer": "Usuń peera",
   "wireGuardClientSuccess": "Klient dodany i aktywny",
   "wireGuardPublicKeyChangeWarning": "Zmiana publicznego klucza klienta unieważnia jego istniejącą konfigurację i kod QR; należy ponownie skonfigurować klienta.",
-  "wireGuardNotActiveRetry": "Nieaktywny — ponów",
   "wireGuardQrEnlargeHint": "Uszczypnij, aby powiększyć, lub dotknij, aby powiększyć kod QR",
   "wireGuardQrEnlargeTitle": "Kod QR klienta",
   "wireGuardClientConfigError": "Nie udało się wczytać konfiguracji klienta",
@@ -726,6 +725,5 @@
   "wireGuardConfigOpenQr": "Dotknij, aby powiększyć",
   "wireGuardPeerEndpointSection": "Peer na routerze",
   "wireGuardPeerEndpointHelper": "Obserwowany adres tego klienta na routerze; to nie publiczny endpoint używany w konfiguracji klienta.",
-  "wireGuardTunnelNameReadOnly": "Nazwy interfejsu nie można zmienić po utworzeniu tunelu.",
-  "wireGuardActivationUnverifiedShort": "Niezweryfikowano – ponów"
+  "wireGuardTunnelNameReadOnly": "Nazwy interfejsu nie można zmienić po utworzeniu tunelu."
 }

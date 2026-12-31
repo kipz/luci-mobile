@@ -147,16 +147,10 @@ class _WireGuardScreenState extends ConsumerState<WireGuardScreen> {
       itemBuilder: (context, i) {
         final tunnel = overview.tunnels[i];
         final activationError = inactive[tunnel.name];
-        final unverified =
-            activationError != null &&
-            ref
-                .read(wireGuardInactiveProvider.notifier)
-                .isUnverified(tunnel.name);
         return _TunnelRow(
           tunnel: tunnel,
           nowSeconds: nowSeconds,
           notActive: activationError != null,
-          unverified: unverified,
           onTap: () => _open(tunnel, activationError: activationError),
         );
       },
@@ -177,16 +171,10 @@ class _WireGuardScreenState extends ConsumerState<WireGuardScreen> {
       itemBuilder: (context, i) {
         final tunnel = overview.tunnels[i];
         final activationError = inactive[tunnel.name];
-        final unverified =
-            activationError != null &&
-            ref
-                .read(wireGuardInactiveProvider.notifier)
-                .isUnverified(tunnel.name);
         return _TunnelCard(
           tunnel: tunnel,
           nowSeconds: nowSeconds,
           notActive: activationError != null,
-          unverified: unverified,
           onTap: () => _open(tunnel, activationError: activationError),
         );
       },
@@ -296,14 +284,12 @@ class _TunnelRow extends StatelessWidget {
     required this.nowSeconds,
     required this.onTap,
     this.notActive = false,
-    this.unverified = false,
   });
 
   final WireGuardTunnel tunnel;
   final int nowSeconds;
   final VoidCallback onTap;
   final bool notActive;
-  final bool unverified;
 
   @override
   Widget build(BuildContext context) {
@@ -312,9 +298,7 @@ class _TunnelRow extends StatelessWidget {
     final hasDescription =
         tunnel.description != null && tunnel.description!.trim().isNotEmpty;
     final statusLabel = notActive
-        ? (unverified
-              ? l10n.wireGuardActivationUnverifiedShort
-              : l10n.wireGuardNotActiveRetry)
+        ? l10n.wireGuardSavedNotActive
         : tunnel.statusText(context);
     return AdaptiveListRow(
       title: hasDescription ? tunnel.description!.trim() : tunnel.name,
@@ -369,14 +353,12 @@ class _TunnelCard extends StatelessWidget {
     required this.nowSeconds,
     required this.onTap,
     this.notActive = false,
-    this.unverified = false,
   });
 
   final WireGuardTunnel tunnel;
   final int nowSeconds;
   final VoidCallback onTap;
   final bool notActive;
-  final bool unverified;
 
   @override
   Widget build(BuildContext context) {
@@ -385,9 +367,7 @@ class _TunnelCard extends StatelessWidget {
     final hasDescription =
         tunnel.description != null && tunnel.description!.trim().isNotEmpty;
     final statusLabel = notActive
-        ? (unverified
-              ? l10n.wireGuardActivationUnverifiedShort
-              : l10n.wireGuardNotActiveRetry)
+        ? l10n.wireGuardSavedNotActive
         : tunnel.statusText(context);
     return AdaptiveCard(
       margin: const EdgeInsets.symmetric(horizontal: LuciSpacing.md),

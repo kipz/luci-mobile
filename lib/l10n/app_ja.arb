@@ -716,7 +716,6 @@
   "wireGuardRemovePeer": "ピアを削除",
   "wireGuardClientSuccess": "クライアントを追加して有効にしました",
   "wireGuardPublicKeyChangeWarning": "クライアントの公開鍵を変更すると、既存の設定と QR コードが無効になります。クライアントを再設定する必要があります。",
-  "wireGuardNotActiveRetry": "有効ではありません — 再試行",
   "wireGuardQrEnlargeHint": "ピンチで拡大、またはタップで QR コードを拡大",
   "wireGuardQrEnlargeTitle": "クライアント QR コード",
   "wireGuardClientConfigError": "クライアント設定を読み込めませんでした",
@@ -726,6 +725,5 @@
   "wireGuardConfigOpenQr": "タップで拡大",
   "wireGuardPeerEndpointSection": "ルーター上のピア",
   "wireGuardPeerEndpointHelper": "ルーター上で観測されたこのクライアントのアドレスです。クライアント設定の公開エンドポイントではありません。",
-  "wireGuardTunnelNameReadOnly": "トンネルの作成後はインターフェース名を変更できません。",
-  "wireGuardActivationUnverifiedShort": "未確認 — 再試行"
+  "wireGuardTunnelNameReadOnly": "トンネルの作成後はインターフェース名を変更できません。"
 }

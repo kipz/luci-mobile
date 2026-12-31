@@ -716,7 +716,6 @@
   "wireGuardRemovePeer": "移除對等節點",
   "wireGuardClientSuccess": "用戶端已新增並啟用",
   "wireGuardPublicKeyChangeWarning": "變更用戶端公開金鑰會使現有設定與 QR 碼失效；必須重新設定用戶端。",
-  "wireGuardNotActiveRetry": "未啟用 — 重試",
   "wireGuardQrEnlargeHint": "雙指縮放，或輕點放大 QR 碼",
   "wireGuardQrEnlargeTitle": "用戶端 QR 碼",
   "wireGuardClientConfigError": "無法載入用戶端設定",
@@ -726,6 +725,5 @@
   "wireGuardConfigOpenQr": "輕點放大",
   "wireGuardPeerEndpointSection": "路由器上的對等端",
   "wireGuardPeerEndpointHelper": "路由器上觀察到的此用戶端位址；不是用戶端設定中使用的公開端點。",
-  "wireGuardTunnelNameReadOnly": "建立通道後無法變更介面名稱。",
-  "wireGuardActivationUnverifiedShort": "未驗證—重試"
+  "wireGuardTunnelNameReadOnly": "建立通道後無法變更介面名稱。"
 }

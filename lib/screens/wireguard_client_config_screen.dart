@@ -7,6 +7,8 @@ import 'package:luci_mobile/l10n/failure_text.dart';
 import 'package:luci_mobile/l10n/app_localizations.dart';
 import 'package:luci_mobile/l10n/luci_localizations.dart';
 import 'package:luci_mobile/models/wireguard_config.dart';
+import 'package:luci_mobile/screens/wireguard_endpoint_input.dart';
+import 'package:luci_mobile/screens/wireguard_enter_private_key_sheet.dart';
 import 'package:luci_mobile/services/wireguard_client_config.dart';
 import 'package:luci_mobile/services/wireguard_keys.dart'
     show WireGuardKeyService;
@@ -906,7 +908,7 @@ class _WireGuardClientConfigScreenState
     final entered = await showAdaptiveFormSheet<String>(
       context: context,
       material: const AdaptiveFormMaterialPresentation.bottomSheet(),
-      builder: (sheetContext) => const _EnterPrivateKeySheet(),
+      builder: (sheetContext) => const WireGuardEnterPrivateKeySheet(),
     );
     if (entered == null || !mounted) return;
     final key = entered.trim();
@@ -1584,168 +1586,6 @@ class _WireGuardClientConfigScreenState
           ),
         ),
       ],
-    );
-  }
-}
-
-/// Parses an endpoint field: `host:port`, `[IPv6]:port`, a bare IPv6 literal
-/// (with the fallback port) or `host:port` with a forced port. Validation
-/// rejects malformed forms instead of silently truncating.
-@immutable
-class WireGuardEndpointInput {
-  const WireGuardEndpointInput._({required this.isValid, this.host, this.port});
-
-  factory WireGuardEndpointInput.parse(String raw, {int? fallbackPort}) {
-    final text = raw.trim();
-    if (text.isEmpty) return const WireGuardEndpointInput._(isValid: false);
-    if (text.startsWith('[')) {
-      final close = text.indexOf(']');
-      if (close <= 1) {
-        return const WireGuardEndpointInput._(isValid: false);
-      }
-      final host = text.substring(1, close);
-      if (!isIpv6(host)) {
-        return const WireGuardEndpointInput._(isValid: false);
-      }
-      final rest = text.substring(close + 1);
-      if (rest.isEmpty) {
-        if (fallbackPort == null || !isValidPort('$fallbackPort')) {
-          return const WireGuardEndpointInput._(isValid: false);
-        }
-        return WireGuardEndpointInput._(
-          isValid: true,
-          host: host,
-          port: fallbackPort,
-        );
-      }
-      if (!rest.startsWith(':')) {
-        return const WireGuardEndpointInput._(isValid: false);
-      }
-      final portText = rest.substring(1);
-      if (!isValidPort(portText)) {
-        return const WireGuardEndpointInput._(isValid: false);
-      }
-      return WireGuardEndpointInput._(
-        isValid: true,
-        host: host,
-        port: int.parse(portText),
-      );
-    }
-    final colons = ':'.allMatches(text).length;
-    if (colons == 0) {
-      if (!isValidEndpointHost(text)) {
-        return const WireGuardEndpointInput._(isValid: false);
-      }
-      if (fallbackPort != null) {
-        if (!isValidPort('$fallbackPort')) {
-          return const WireGuardEndpointInput._(isValid: false);
-        }
-        return WireGuardEndpointInput._(
-          isValid: true,
-          host: text,
-          port: fallbackPort,
-        );
-      }
-      return const WireGuardEndpointInput._(isValid: false);
-    }
-    if (colons == 1) {
-      final idx = text.indexOf(':');
-      final host = text.substring(0, idx);
-      final port = text.substring(idx + 1);
-      if (!isValidEndpointHost(host) || !isValidPort(port)) {
-        return const WireGuardEndpointInput._(isValid: false);
-      }
-      return WireGuardEndpointInput._(
-        isValid: true,
-        host: host,
-        port: int.parse(port),
-      );
-    }
-    // Multiple colons: only a bare IPv6 literal is acceptable (fallback
-    // port), anything else (e.g. a bad host:port or unbracketed IPv6:port)
-    // is rejected.
-    if (isIpv6(text)) {
-      if (fallbackPort != null) {
-        if (!isValidPort('$fallbackPort')) {
-          return const WireGuardEndpointInput._(isValid: false);
-        }
-        return WireGuardEndpointInput._(
-          isValid: true,
-          host: text,
-          port: fallbackPort,
-        );
-      }
-      return const WireGuardEndpointInput._(isValid: false);
-    }
-    return const WireGuardEndpointInput._(isValid: false);
-  }
-
-  final bool isValid;
-  final String? host;
-  final int? port;
-}
-
-/// Sheet used to enter an existing client private key without leaving the
-/// config screen (when the stored key is missing or mismatched).
-class _EnterPrivateKeySheet extends StatefulWidget {
-  const _EnterPrivateKeySheet();
-
-  @override
-  State<_EnterPrivateKeySheet> createState() => _EnterPrivateKeySheetState();
-}
-
-class _EnterPrivateKeySheetState extends State<_EnterPrivateKeySheet> {
-  bool _obscure = true;
-  final _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final text = _controller.text.trim();
-    final error = text.isEmpty || isValidWireGuardKey(text)
-        ? null
-        : l10n.wireGuardInvalidKey;
-    return AdaptiveFormSheet(
-      title: l10n.wireGuardEnterKeyTitle,
-      cancelLabel: l10n.cancel,
-      confirmLabel: l10n.wireGuardEnterKeyAction,
-      onConfirm: isValidWireGuardKey(text)
-          ? () => Navigator.of(context).pop(_controller.text)
-          : null,
-      grouped: true,
-      child: AdaptiveForm(
-        sections: [
-          AdaptiveFormSection(
-            footer: l10n.wireGuardExistingPrivateKeyHint,
-            children: [
-              AdaptiveFormTextField(
-                label: l10n.wireGuardExistingPrivateKey,
-                controller: _controller,
-                placeholder: l10n.wireGuardPrivateKeyHint,
-                helper: l10n.wireGuardExistingPrivateKeyHint,
-                error: error,
-                obscureText: _obscure,
-                autocorrect: false,
-                enableSuggestions: false,
-                onChanged: (_) => setState(() {}),
-                suffix: AdaptiveObscureToggle(
-                  obscured: _obscure,
-                  onPressed: () => setState(() => _obscure = !_obscure),
-                  semanticLabel: _obscure
-                      ? l10n.showPassword
-                      : l10n.hidePassword,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
     );
   }
 }

@@ -16,11 +16,6 @@ final RegExp _fqdnPattern = RegExp(
   r'^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$',
 );
 
-/// A single hostname label, e.g. `edge` or `edge.lan`.
-final RegExp _hostnamePattern = RegExp(
-  r'^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$',
-);
-
 final RegExp _ipv4Pattern = RegExp(
   r'^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}'
   r'(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$',
@@ -254,137 +249,6 @@ String? suggestNextClientAddress({
   return null;
 }
 
-/// Whether [value] looks like a hostname (for the FQDN endpoint hint check).
-bool isFqdnHost(String value) => _fqdnPattern.hasMatch(value.trim());
-
-/// Whether [value] is a hostname (with or without dots), for `system` config
-/// hostname hints. Rejects the default `OpenWrt`.
-bool isRouterHostname(String value) {
-  final host = value.trim();
-  if (host.isEmpty || host.toLowerCase() == 'openwrt') return false;
-  return _hostnamePattern.hasMatch(host);
-}
-
-/// Best-effort default DNS for a client config: the router's LAN IPv4
-/// address from `network.lan`, else the tunnel's own IPv4 server address,
-/// else empty.
-String suggestClientDns({
-  required Map<String, dynamic> networkConfig,
-  required List<String> tunnelAddresses,
-}) {
-  final lan = networkConfig['lan'];
-  if (lan is Map) {
-    final raw = lan['ipaddr'];
-    final text = raw is List && raw.isNotEmpty
-        ? raw.first.toString()
-        : raw?.toString();
-    if (text != null && _ipv4Pattern.hasMatch(text.trim())) return text.trim();
-  }
-  for (final cidr in tunnelAddresses) {
-    final parsed = _parseCidrV4(cidr);
-    if (parsed != null) return _v4(parsed.address);
-  }
-  return '';
-}
-
-/// Collects best-effort endpoint hints in the order the plan specifies:
-/// enabled `ddns` services' `lookup_host`, then an FQDN `system` hostname,
-/// then WAN IPv4, then WAN6 addresses. Each hint carries its label key
-/// material (`ddns`, `hostname`, `wan`, `wan6`).
-List<({String source, String host})> collectEndpointHints({
-  Map<String, dynamic>? ddnsConfig,
-  Map<String, dynamic>? systemConfig,
-  Map<String, dynamic>? networkConfig,
-}) {
-  final hints = <({String source, String host})>[];
-  final seen = <String>{};
-  void add(String source, String? host) {
-    final value = host?.trim();
-    if (value == null || value.isEmpty) return;
-    if (!isValidEndpointHost(value) || value.contains('/')) return;
-    if (seen.add(value)) hints.add((source: source, host: value));
-  }
-
-  // 1. Enabled ddns services' lookup_host.
-  if (ddnsConfig != null) {
-    for (final entry in ddnsConfig.entries) {
-      final section = entry.value;
-      if (section is! Map) continue;
-      final enabledRaw = section['enabled'];
-      final enabled =
-          enabledRaw == null ||
-          enabledRaw == true ||
-          enabledRaw == 1 ||
-          enabledRaw.toString().toLowerCase() == '1' ||
-          enabledRaw.toString().toLowerCase() == 'true' ||
-          enabledRaw.toString().toLowerCase() == 'yes';
-      if (!enabled) continue;
-      final lookup = section['lookup_host'];
-      final host = lookup is List && lookup.isNotEmpty
-          ? lookup.first.toString()
-          : lookup?.toString();
-      add('ddns', host);
-    }
-  }
-
-  // 2. FQDN system hostname.
-  if (systemConfig != null) {
-    // UCI sections from `uci.get system` are keyed by section name with the
-    // hostname inside (`system.hostname`); some fixtures/key-value configs
-    // put the option at the top level.
-    final candidates = <dynamic>[];
-    for (final entry in systemConfig.entries) {
-      final section = entry.value;
-      if (section is Map) {
-        if (section['.type'] == 'system' || section['.type'] == null) {
-          candidates.add(section['hostname']);
-        }
-      }
-    }
-    if (candidates.every((c) => c == null)) {
-      candidates.add(systemConfig['hostname']);
-    }
-    for (final hostname in candidates) {
-      final text = hostname is List && hostname.isNotEmpty
-          ? hostname.first.toString()
-          : hostname?.toString();
-      if (text != null && isFqdnHost(text) && isRouterHostname(text)) {
-        add('hostname', text);
-        break;
-      }
-    }
-  }
-
-  // 3. WAN IPv4, then 4. WAN6 addresses, from the network config.
-  if (networkConfig != null) {
-    final wan = networkConfig['wan'];
-    if (wan is Map) {
-      final ip = wan['ipaddr'];
-      final text = ip is List && ip.isNotEmpty
-          ? ip.first.toString()
-          : ip?.toString();
-      if (text != null && _ipv4Pattern.hasMatch(text.trim())) {
-        add('wan', text.trim());
-      }
-    }
-    final wan6 = networkConfig['wan6'];
-    if (wan6 is Map) {
-      final ipaddrs = wan6['ipaddr'];
-      final entries = <String>[
-        if (ipaddrs is List)
-          for (final e in ipaddrs) e.toString()
-        else if (ipaddrs != null)
-          ipaddrs.toString(),
-      ];
-      for (final entry in entries) {
-        final ip = entry.split('/').first.trim();
-        if (isIpv6(ip)) add('wan6', ip);
-      }
-    }
-  }
-  return hints;
-}
-
 /// Extracts the client's own host addresses from a peer's `allowed_ips`:
 /// `/32` IPv4 or `/128` IPv6 entries, which is what the peer's Address line
 /// should carry. Whole-subnet allocations are AllowedIPs, not the device's
@@ -402,24 +266,3 @@ List<String> clientAddressesFromAllowedIps(List<String> allowedIps) {
 
 /// The default client AllowedIPs for a full tunnel.
 const List<String> wireGuardFullTunnelAllowedIps = ['0.0.0.0/0', '::/0'];
-
-/// Formats an endpoint for display/wg-quick: brackets around IPv6 hosts.
-String formatEndpoint(String host, int port) {
-  final trimmed = host.trim();
-  final bare = trimmed.startsWith('[') && trimmed.endsWith(']')
-      ? trimmed.substring(1, trimmed.length - 1)
-      : trimmed;
-  return bare.contains(':') ? '[$bare]:$port' : '$bare:$port';
-}
-
-/// Strips a port from an endpoint hint or returns the host unchanged.
-String bareHostOfEndpointHint(String hint) {
-  final text = hint.trim();
-  if (text.startsWith('[')) {
-    final end = text.indexOf(']');
-    if (end > 1) return text.substring(1, end);
-  }
-  final colons = ':'.allMatches(text).length;
-  if (colons == 1) return text.substring(0, text.indexOf(':'));
-  return text;
-}

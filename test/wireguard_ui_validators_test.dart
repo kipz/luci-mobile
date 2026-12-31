@@ -69,59 +69,7 @@ void main() {
     );
   });
 
-  test('suggests DNS and collects endpoint hints in priority order', () {
-    final network = {
-      'lan': {'.type': 'interface', 'ipaddr': '192.168.1.1'},
-      'wan': {'.type': 'interface', 'ipaddr': '198.51.100.2'},
-      'wan6': {
-        '.type': 'interface',
-        'ipaddr': ['2001:db8::10/64'],
-      },
-    };
-    expect(
-      suggestClientDns(networkConfig: network, tunnelAddresses: const []),
-      '192.168.1.1',
-    );
-    expect(
-      collectEndpointHints(
-        ddnsConfig: {
-          'svc': {
-            '.type': 'service',
-            'enabled': '1',
-            'lookup_host': 'vpn.example.org',
-          },
-        },
-        systemConfig: {
-          'system': {'.type': 'system', 'hostname': 'edge.example.org'},
-        },
-        networkConfig: network,
-      ),
-      [
-        (source: 'ddns', host: 'vpn.example.org'),
-        (source: 'hostname', host: 'edge.example.org'),
-        (source: 'wan', host: '198.51.100.2'),
-        (source: 'wan6', host: '2001:db8::10'),
-      ],
-    );
-    expect(
-      collectEndpointHints(
-        ddnsConfig: {
-          'svc': {
-            '.type': 'service',
-            'enabled': '0',
-            'lookup_host': 'vpn.example.org',
-          },
-        },
-        systemConfig: {
-          'system': {'.type': 'system', 'hostname': 'edge'},
-        },
-        networkConfig: network,
-      ).map((e) => e.host).toList(),
-      ['198.51.100.2', '2001:db8::10'],
-    );
-  });
-
-  test('extracts client host addresses and formats endpoints', () {
+  test('extracts client host addresses', () {
     expect(
       clientAddressesFromAllowedIps([
         '10.10.0.2/32',
@@ -130,7 +78,5 @@ void main() {
       ]),
       ['10.10.0.2/32', 'fd00::2/128'],
     );
-    expect(formatEndpoint('2001:db8::1', 51820), '[2001:db8::1]:51820');
-    expect(formatEndpoint('vpn.example.org', 51820), 'vpn.example.org:51820');
   });
 }

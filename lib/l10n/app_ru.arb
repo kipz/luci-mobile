@@ -716,7 +716,6 @@
   "wireGuardRemovePeer": "Удалить пир",
   "wireGuardClientSuccess": "Клиент добавлен и активен",
   "wireGuardPublicKeyChangeWarning": "Изменение открытого ключа клиента делает его существующую конфигурацию и QR-код недействительными; клиента необходимо перенастроить.",
-  "wireGuardNotActiveRetry": "Не активно — повторить",
   "wireGuardQrEnlargeHint": "Сведите пальцы для масштабирования или коснитесь, чтобы увеличить QR-код",
   "wireGuardQrEnlargeTitle": "QR-код клиента",
   "wireGuardClientConfigError": "Не удалось загрузить конфигурацию клиента",
@@ -726,6 +725,5 @@
   "wireGuardConfigOpenQr": "Коснитесь, чтобы увеличить",
   "wireGuardPeerEndpointSection": "Пир на роутере",
   "wireGuardPeerEndpointHelper": "Наблюдаемый адрес этого клиента на роутере; это не публичный эндпоинт из конфигурации клиента.",
-  "wireGuardTunnelNameReadOnly": "Имя интерфейса нельзя изменить после создания туннеля.",
-  "wireGuardActivationUnverifiedShort": "Не проверено — повторить"
+  "wireGuardTunnelNameReadOnly": "Имя интерфейса нельзя изменить после создания туннеля."
 }

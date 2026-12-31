@@ -716,7 +716,6 @@
   "wireGuardRemovePeer": "Odstrániť peera",
   "wireGuardClientSuccess": "Klient pridaný a aktívny",
   "wireGuardPublicKeyChangeWarning": "Zmena verejného kľúča klienta zneplatní jeho existujúcu konfiguráciu a QR kód; klienta je potrebné znova nakonfigurovať.",
-  "wireGuardNotActiveRetry": "Neaktívne — skúsiť znova",
   "wireGuardQrEnlargeHint": "Prstami na priblíženie alebo klepnutím zväčšíte QR kód",
   "wireGuardQrEnlargeTitle": "QR kód klienta",
   "wireGuardClientConfigError": "Nepodarilo sa načítať konfiguráciu klienta",
@@ -726,6 +725,5 @@
   "wireGuardConfigOpenQr": "Klepnite na zväčšenie",
   "wireGuardPeerEndpointSection": "Protistrana na routeri",
   "wireGuardPeerEndpointHelper": "Pozorovaná adresa tohto klienta na routeri; nejde o verejný endpoint použitý v konfigurácii klienta.",
-  "wireGuardTunnelNameReadOnly": "Názov rozhrania nemožno po vytvorení tunela zmeniť.",
-  "wireGuardActivationUnverifiedShort": "Neoverené – skúsiť znova"
+  "wireGuardTunnelNameReadOnly": "Názov rozhrania nemožno po vytvorení tunela zmeniť."
 }

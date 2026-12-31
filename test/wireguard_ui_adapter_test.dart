@@ -626,48 +626,6 @@ void main() {
     expect(bad, isNull);
   });
 
-  test('configKeyPairValid requires the client private key to pair with '
-      'the expected peer public key', () async {
-    final c = await _container();
-    final adapter = WireGuardUiMutations(c.read(Provider<Ref>((ref) => ref)));
-    // A config's [Peer] PublicKey is the SERVER key; PrivateKey is the
-    // client key, so pairing is checked against peerPublicKey.
-    final valid =
-        '[Interface]\nPrivateKey = ${_peerPair.privateKey}\n[Peer]\n'
-        'PublicKey = ${_serverPair.publicKey}\n';
-    expect(
-      await adapter.configKeyPairValid(
-        valid,
-        peerPublicKey: _peerPair.publicKey,
-      ),
-      isTrue,
-    );
-    // Missing peer public key fails closed.
-    expect(
-      await adapter.configKeyPairValid(valid, peerPublicKey: null),
-      isFalse,
-    );
-    // Mismatched peer public key is rejected.
-    expect(
-      await adapter.configKeyPairValid(
-        valid,
-        peerPublicKey: _peer2Pair.publicKey,
-      ),
-      isFalse,
-    );
-    // Missing/invalid private key is rejected.
-    final invalid =
-        '[Interface]\nPrivateKey = not-a-key\n[Peer]\n'
-        'PublicKey = ${_serverPair.publicKey}\n';
-    expect(
-      await adapter.configKeyPairValid(
-        invalid,
-        peerPublicKey: _peerPair.publicKey,
-      ),
-      isFalse,
-    );
-  });
-
   test('removeStoredClientKey removes private_key only', () async {
     final ops = <dynamic>[];
     final c = ProviderContainer(

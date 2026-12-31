@@ -1056,50 +1056,6 @@ class WireGuardUiMutations {
     }
   }
 
-  /// Validates a wg-quick [config]'s PrivateKey/PublicKey pairing against the
-  /// expected client [peerPublicKey]. Returns true only when the config
-  /// carries a canonical private key that derives [peerPublicKey] and, when
-  /// a client PublicKey line exists, it is a valid key. A null/invalid
-  /// [peerPublicKey] fails closed. Does not expose the key.
-  Future<bool> configKeyPairValid(
-    String config, {
-    required String? peerPublicKey,
-  }) async {
-    String? privateKey;
-    String? publicKey;
-    var inInterface = false;
-    var inPeer = false;
-    for (final raw in config.split('\n')) {
-      final line = raw.trim();
-      if (line.startsWith('[') && line.endsWith(']')) {
-        final section = line.substring(1, line.length - 1).trim();
-        inInterface = section == 'Interface';
-        inPeer = section == 'Peer';
-        continue;
-      }
-      final eq = line.indexOf('=');
-      if (eq <= 0) continue;
-      final key = line.substring(0, eq).trim();
-      final value = line.substring(eq + 1).trim();
-      if (value.isEmpty) continue;
-      if (inInterface && key.toLowerCase() == 'privatekey') {
-        privateKey = value;
-      } else if (inPeer && key.toLowerCase() == 'publickey') {
-        publicKey = value;
-      }
-    }
-    if (privateKey == null || !isValidWireGuardKey(privateKey)) return false;
-    final expected = peerPublicKey?.trim();
-    if (expected == null || !isValidWireGuardKey(expected)) return false;
-    // The [Peer] PublicKey in a client config is the server key, not the
-    // client's, so it is only checked for syntax; the client private key must
-    // derive the peer's public key handed over by the caller.
-    final derived = await _derivePublicKey(privateKey);
-    if (derived == null || derived != expected) return false;
-    if (publicKey != null && !isValidWireGuardKey(publicKey)) return false;
-    return true;
-  }
-
   /// Explicit export: returns the client's stored (or override) private key
   /// and PSK to build the config/QR. Does not write to the router. The
   /// private key is always verified to derive the peer's public key, whether

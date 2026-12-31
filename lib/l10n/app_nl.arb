@@ -716,7 +716,6 @@
   "wireGuardRemovePeer": "Peer verwijderen",
   "wireGuardClientSuccess": "Client toegevoegd en actief",
   "wireGuardPublicKeyChangeWarning": "Het wijzigen van de publieke sleutel van de client maakt de bestaande configuratie en QR-code ongeldig; de client moet opnieuw worden geconfigureerd.",
-  "wireGuardNotActiveRetry": "Niet actief — opnieuw proberen",
   "wireGuardQrEnlargeHint": "Knijp om te zoomen of tik om de QR-code te vergroten",
   "wireGuardQrEnlargeTitle": "Client-QR-code",
   "wireGuardClientConfigError": "Clientconfiguratie kon niet worden geladen",
@@ -726,6 +725,5 @@
   "wireGuardConfigOpenQr": "Tik om te vergroten",
   "wireGuardPeerEndpointSection": "Peer op de router",
   "wireGuardPeerEndpointHelper": "Het waargenomen adres van deze client op de router; niet het openbare endpoint in de clientconfiguratie.",
-  "wireGuardTunnelNameReadOnly": "De interfacenaam kan niet worden gewijzigd nadat de tunnel is gemaakt.",
-  "wireGuardActivationUnverifiedShort": "Niet geverifieerd – opnieuw"
+  "wireGuardTunnelNameReadOnly": "De interfacenaam kan niet worden gewijzigd nadat de tunnel is gemaakt."
 }

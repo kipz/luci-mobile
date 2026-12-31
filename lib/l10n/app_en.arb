@@ -1185,7 +1185,6 @@
   "wireGuardRemovePeer": "Remove peer",
   "wireGuardClientSuccess": "Client added and active",
   "wireGuardPublicKeyChangeWarning": "Changing the client public key invalidates its existing config and QR code; the client must be reconfigured.",
-  "wireGuardNotActiveRetry": "Not active — retry",
   "wireGuardQrEnlargeHint": "Pinch to zoom, or tap to enlarge the QR code",
   "wireGuardQrEnlargeTitle": "Client QR code",
   "wireGuardClientConfigError": "Couldn't load the client configuration",
@@ -1195,6 +1194,5 @@
   "wireGuardConfigOpenQr": "Tap to enlarge",
   "wireGuardPeerEndpointSection": "Peer on the router",
   "wireGuardPeerEndpointHelper": "The observed address of this client on the router; not the public endpoint used in the client config.",
-  "wireGuardTunnelNameReadOnly": "The interface name cannot be changed after the tunnel is created.",
-  "wireGuardActivationUnverifiedShort": "Unverified — retry"
+  "wireGuardTunnelNameReadOnly": "The interface name cannot be changed after the tunnel is created."
 }

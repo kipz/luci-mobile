@@ -716,7 +716,6 @@
   "wireGuardRemovePeer": "Peer entfernen",
   "wireGuardClientSuccess": "Client hinzugefügt und aktiv",
   "wireGuardPublicKeyChangeWarning": "Eine Änderung des öffentlichen Schlüssels des Clients macht seine bestehende Konfiguration und seinen QR-Code ungültig; der Client muss neu eingerichtet werden.",
-  "wireGuardNotActiveRetry": "Nicht aktiv — erneut versuchen",
   "wireGuardQrEnlargeHint": "Zum Zoomen zwei Finger verwenden oder zum Vergrößern des QR-Codes tippen",
   "wireGuardQrEnlargeTitle": "Client-QR-Code",
   "wireGuardClientConfigError": "Client-Konfiguration konnte nicht geladen werden",
@@ -726,6 +725,5 @@
   "wireGuardConfigOpenQr": "Zum Vergrößern tippen",
   "wireGuardPeerEndpointSection": "Peer auf dem Router",
   "wireGuardPeerEndpointHelper": "Die auf dem Router beobachtete Adresse dieses Clients; nicht der öffentliche Endpunkt aus der Client-Konfiguration.",
-  "wireGuardTunnelNameReadOnly": "Der Schnittstellenname kann nach dem Erstellen des Tunnels nicht mehr geändert werden.",
-  "wireGuardActivationUnverifiedShort": "Nicht überprüft – erneut"
+  "wireGuardTunnelNameReadOnly": "Der Schnittstellenname kann nach dem Erstellen des Tunnels nicht mehr geändert werden."
 }

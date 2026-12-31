@@ -716,7 +716,6 @@
   "wireGuardRemovePeer": "피어 제거",
   "wireGuardClientSuccess": "클라이언트가 추가되어 활성화되었습니다",
   "wireGuardPublicKeyChangeWarning": "클라이언트의 공개 키를 변경하면 기존 구성과 QR 코드가 무효화되므로 클라이언트를 다시 구성해야 합니다.",
-  "wireGuardNotActiveRetry": "활성 아님 — 다시 시도",
   "wireGuardQrEnlargeHint": "핀치로 확대하거나 탭하여 QR 코드를 확대하세요",
   "wireGuardQrEnlargeTitle": "클라이언트 QR 코드",
   "wireGuardClientConfigError": "클라이언트 구성을 불러오지 못했습니다",
@@ -726,6 +725,5 @@
   "wireGuardConfigOpenQr": "탭하여 확대",
   "wireGuardPeerEndpointSection": "라우터의 피어",
   "wireGuardPeerEndpointHelper": "라우터에서 관측된 이 클라이언트의 주소입니다. 클라이언트 구성의 공개 엔드포인트가 아닙니다.",
-  "wireGuardTunnelNameReadOnly": "터널을 만든 후에는 인터페이스 이름을 변경할 수 없습니다.",
-  "wireGuardActivationUnverifiedShort": "확인되지 않음 - 재시도"
+  "wireGuardTunnelNameReadOnly": "터널을 만든 후에는 인터페이스 이름을 변경할 수 없습니다."
 }

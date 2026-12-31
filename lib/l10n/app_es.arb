@@ -716,7 +716,6 @@
   "wireGuardRemovePeer": "Eliminar par",
   "wireGuardClientSuccess": "Cliente añadido y activo",
   "wireGuardPublicKeyChangeWarning": "Cambiar la clave pública del cliente invalida su configuración y su código QR existentes; el cliente deberá volver a configurarse.",
-  "wireGuardNotActiveRetry": "No activo — reintentar",
   "wireGuardQrEnlargeHint": "Pellizca para ampliar o toca para agrandar el código QR",
   "wireGuardQrEnlargeTitle": "Código QR del cliente",
   "wireGuardClientConfigError": "No se pudo cargar la configuración del cliente",
@@ -726,6 +725,5 @@
   "wireGuardConfigOpenQr": "Toca para ampliar",
   "wireGuardPeerEndpointSection": "Par en el router",
   "wireGuardPeerEndpointHelper": "La dirección observada de este cliente en el router; no es el extremo público usado en la configuración del cliente.",
-  "wireGuardTunnelNameReadOnly": "El nombre de la interfaz no se puede cambiar después de crear el túnel.",
-  "wireGuardActivationUnverifiedShort": "Sin verificar: reintentar"
+  "wireGuardTunnelNameReadOnly": "El nombre de la interfaz no se puede cambiar después de crear el túnel."
 }

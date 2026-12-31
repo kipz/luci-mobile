@@ -716,7 +716,6 @@
   "wireGuardRemovePeer": "移除对等节点",
   "wireGuardClientSuccess": "客户端已添加并激活",
   "wireGuardPublicKeyChangeWarning": "更改客户端公钥会使现有配置和二维码失效；必须重新配置客户端。",
-  "wireGuardNotActiveRetry": "未激活 — 重试",
   "wireGuardQrEnlargeHint": "双指缩放，或轻点放大二维码",
   "wireGuardQrEnlargeTitle": "客户端二维码",
   "wireGuardClientConfigError": "无法加载客户端配置",
@@ -726,6 +725,5 @@
   "wireGuardConfigOpenQr": "轻点放大",
   "wireGuardPeerEndpointSection": "路由器上的对等端",
   "wireGuardPeerEndpointHelper": "路由器上观察到的此用户端地址；不是用户端配置中使用的公开端点。",
-  "wireGuardTunnelNameReadOnly": "建立通道後無法變更介面名稱。",
-  "wireGuardActivationUnverifiedShort": "未驗證—重試"
+  "wireGuardTunnelNameReadOnly": "建立通道後無法變更介面名稱。"
 }

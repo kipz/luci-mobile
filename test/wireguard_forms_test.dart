@@ -419,49 +419,6 @@ void main() {
     expect(find.byType(WireGuardTunnelEditSheet), findsNothing);
   });
 
-  testWidgets('iOS non-26: add-client and tunnel edit sheets open and work', (
-    tester,
-  ) async {
-    PlatformUiCapabilities.debugIOSMajorVersionOverride = 25;
-    await _pumpTunnelHost(
-      tester,
-      const WireGuardAddClientSheet(
-        tunnel: WireGuardTunnel(
-          name: 'wg0',
-          section: 'wg0',
-          addresses: ['10.10.0.1/24'],
-          listenPort: 51820,
-        ),
-        endpointHints: [(source: 'ddns', host: 'vpn.example.org')],
-        suggestedAddress: '10.10.0.2/32',
-        suggestedDns: '192.168.1.1',
-      ),
-      platform: TargetPlatform.iOS,
-    );
-    await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
-    expect(find.text('Add client'), findsWidgets);
-    expect(find.text('vpn.example.org'), findsWidgets);
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-    await _pumpTunnelHost(
-      tester,
-      const WireGuardTunnelEditSheet(
-        tunnel: WireGuardTunnel(
-          name: 'wg0',
-          section: 'wg0',
-          addresses: ['10.10.0.1/24'],
-          listenPort: 51820,
-        ),
-      ),
-      platform: TargetPlatform.iOS,
-    );
-    await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
-    expect(find.text('Edit tunnel'), findsOneWidget);
-    expect(find.text('Listen port'), findsOneWidget);
-  });
-
   testWidgets('peer fallback header shortens the public key and warns when the '
       'public key is edited', (tester) async {
     final noDescription = WireGuardPeerStatus(
