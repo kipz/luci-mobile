@@ -1,13 +1,13 @@
 {
   "wg0": {
     "name": "wg0",
-    "public_key": "mock_public_1",
+    "public_key": "c3J1xQpcHneAMHFSwe/IwKKfaMAd3TLSgqG9JX51GWs=",
     "listen_port": "51820",
     "fwmark": "off",
     "peers": [
       {
         "name": "Laptop",
-        "public_key": "mock_uci_public_2",
+        "public_key": "YCKLwx0z9U1ZSm5I3lcTRjPq14g0Qugim8tIqpJQTCA=",
         "endpoint": "192.168.1.150:51821",
         "allowed_ips": [
           "10.10.0.2/32"
@@ -19,7 +19,7 @@
       },
       {
         "name": "Phone",
-        "public_key": "mock_uci_public_5",
+        "public_key": "mCwNr2xBWM2Y+kyp2eBJ6mnQaBIGVGCayPxcA5RR2w8=",
         "endpoint": "192.168.1.151:51822",
         "allowed_ips": [
           "10.10.0.3/32"
@@ -31,7 +31,7 @@
       },
       {
         "name": "Tablet",
-        "public_key": "mock_uci_public_6",
+        "public_key": "T968EOXioAfBeyG4ktlsPAdk/cExNx3WuZSCmhIVoXI=",
         "endpoint": "(none)",
         "allowed_ips": [],
         "latest_handshake": "0",

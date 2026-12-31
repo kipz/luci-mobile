@@ -10,6 +10,7 @@ import 'package:luci_mobile/models/station_info.dart';
 import 'package:luci_mobile/models/wireguard_config.dart';
 import 'package:luci_mobile/services/api_service.dart'
     show RealApiService, RpcException;
+import 'package:luci_mobile/services/wireguard_keys.dart';
 
 /// Reviewer-mode scenarios for the parts a router can be in a different state
 /// from the stock demo router.
@@ -75,6 +76,102 @@ class MockApiService implements IApiService {
   @visibleForTesting
   bool get applyAwaitingConfirm => _applyAwaitingConfirm;
 
+  // The last *confirmed* committed state per config (what the router's
+  // live/canonical config reflects). The overlay itself includes staged
+  // edits so the UI's "unsaved changes" flow works, but live WireGuard
+  // status must reflect only confirmed state (not unconfirmed/rolled-back
+  // staged edits).
+  final Map<String, Map<String, Map<String, dynamic>>> _committedUci = {};
+
+  /// Marks the current overlay for [config] as confirmed/reloaded.
+  void _commitUci(String config) {
+    final current = _uciOverlay[config];
+    if (current != null) _committedUci[config] = _deepCopyConfig(current);
+  }
+
+  /// Commits every config with staged changes (an `uci.apply` is global).
+  void _commitAllApplied() {
+    final configs = <String>{..._stagedChanges.keys, ..._uciSnapshots.keys};
+    for (final config in configs) {
+      _commitUci(config);
+    }
+  }
+
+  /// Baseline config (the confirmed router state) captured once when the
+  /// overlay is first loaded; independent of subsequent uncommitted writes.
+  final Map<String, Map<String, Map<String, dynamic>>> _baselineUci = {};
+
+  /// The live/reloaded view of [config]: the confirmed commit when an apply
+  /// happened, else the baseline captured at load, else null (fall back to
+  /// the fixture file). Unconfirmed/staged overlay edits are never reflected.
+  ///
+  /// WireGuard `network` mirrors the OpenWrt 25.12.7 `renew` quirk: a
+  /// confirmed apply does not move the kernel live view; only an explicit
+  /// `/sbin/ifup`/`/sbin/ifdown` (the activation fallback) makes the
+  /// confirmed config live. Before any explicit reload the live view is the
+  /// pre-apply snapshot ([_wireGuardLiveNetwork]).
+  Map<String, Map<String, dynamic>>? _liveViewOf(String config) {
+    if (config == 'network') {
+      final live = _wireGuardLiveNetwork;
+      if (live != null) return live;
+      final committed = _committedUci[config];
+      if (committed != null) return committed;
+      return _baselineUci[config];
+    }
+    final committed = _committedUci[config];
+    if (committed != null) return committed;
+    return _baselineUci[config];
+  }
+
+  /// Deterministic, test-only WireGuard fixture keys for the stock access-point
+  /// role in `uci_network.json` and `wireguard_peers.json`. They are syntactically
+  /// valid 44-character Base64 X25519 keys so reviewer mode can exercise the
+  /// real add-client/export/key-pairing paths. Never use these outside mock
+  /// fixtures: they are fixed, published and carry no secret.
+  ///
+  /// - `wg0` server private key: 32 bytes of the ASCII label
+  ///   `luci-mobile-mock-server-test-only` clamped per RFC 7748.
+  /// - `wgclient1` (Laptop) private key: `...client1-test-only`, clamped; its
+  ///   public key and preshared key are paired with it.
+  /// - `wgclient2` (Phone) and `wgclient3` (Tablet) public keys: derived from
+  ///   the matching deterministic private seeds.
+  static const String mockServerPrivateKey =
+      'wNbL2KPq8+37BQXUGyQfLvdEPVFcUmYodm6Di0uUml8=';
+  static const String mockServerPublicKey =
+      'c3J1xQpcHneAMHFSwe/IwKKfaMAd3TLSgqG9JX51GWs=';
+  static const String mockClient1PrivateKey =
+      'wNbL2KPq8+37BQXUGyQfLvc0REhLW2gsL311ipJSm2E=';
+  static const String mockClient1PublicKey =
+      'YCKLwx0z9U1ZSm5I3lcTRjPq14g0Qugim8tIqpJQTCA=';
+  static const String mockClient1PresharedKey =
+      'xtbL2KPq8+37BQXUGyQfLvdBS0oXGmhgdX09hoyRpZ8=';
+  static const String mockClient2PublicKey =
+      'mCwNr2xBWM2Y+kyp2eBJ6mnQaBIGVGCayPxcA5RR2w8=';
+  static const String mockClient3PublicKey =
+      'T968EOXioAfBeyG4ktlsPAdk/cExNx3WuZSCmhIVoXI=';
+
+  // Reviewer-mode simulation of the edge `renew` quirk: the kernel live view
+  // of the `network` WireGuard interfaces, updated only by explicit
+  // `/sbin/ifup`/`/sbin/ifdown` (the activation fallback) or an explicit
+  // firewall/network reload, never by `renew` or `uci.apply`.
+  Map<String, Map<String, dynamic>>? _wireGuardLiveNetwork;
+
+  /// Seeds the live WireGuard view from the committed/baseline network state
+  /// the first time it is needed (so a renew before any change is stale-free).
+  void _ensureWireGuardLiveSeeded() {
+    if (_wireGuardLiveNetwork != null) return;
+    final committed = _committedUci['network'];
+    final baseline = _baselineUci['network'];
+    final source = committed ?? baseline;
+    if (source != null) {
+      _wireGuardLiveNetwork = _deepCopyConfig(source);
+    }
+  }
+
+  // Whether an explicit `/sbin/ifdown <iface>` removed the interface from
+  // the live view until `/sbin/ifup <iface>` brings it back (as on edge).
+  final Set<String> _mockIfdownLive = <String>{};
+
   int _mockSectionCounter = 0;
 
   void _stage(String config, List<String> row) {
@@ -122,6 +219,7 @@ class MockApiService implements IApiService {
         }
       }
       _uciOverlay[config] = sections;
+      _baselineUci[config] = _deepCopyConfig(sections);
       return sections;
     } catch (e) {
       debugPrint('MockApiService: failed to seed uci overlay for $config: $e');
@@ -246,6 +344,36 @@ class MockApiService implements IApiService {
           (params?['command']?.toString() ?? '').contains('nlbwmon-action')) {
         final nlbw = _mockNlbwmon(params);
         if (nlbw != null) return nlbw;
+      }
+
+      // Post-apply WireGuard activation: `ubus call network.interface.<iface>
+      // renew` on OpenWrt 25.12.7 can return success without applying
+      // pending interface/peer changes, so reviewer mode deliberately does
+      // not refresh the live view here. The activation service verifies
+      // live state, sees the stale snapshot and performs an explicit
+      // `/sbin/ifdown` + `/sbin/ifup` fallback, which is what makes the
+      // change live (mirroring edge).
+      if (object.startsWith('network.interface.') && method == 'renew') {
+        final iface = object.substring('network.interface.'.length);
+        await _loadUciConfig('network');
+        final sections = _uciOverlay['network'];
+        final section = sections?[iface];
+        final disabled = section?['disabled']?.toString();
+        if (section == null ||
+            section['.type'] != 'interface' ||
+            disabled == '1' ||
+            disabled == 'true') {
+          throw RpcException(
+            object: object,
+            method: method,
+            status: 4,
+            detail: 'Command failed: Not found',
+          );
+        }
+        // Renew does not change the live view; make sure the stale pre-apply
+        // view exists (seeded at apply time) and report success.
+        _ensureWireGuardLiveSeeded();
+        return [0, {}];
       }
 
       // Return appropriate mock data based on object and method
@@ -407,6 +535,76 @@ class MockApiService implements IApiService {
     }
   }
 
+  /// Live WireGuard instances derived from the `network` overlay, used by
+  /// reviewer-mode renew/ifup so live status reflects UCI changes. Returns
+  /// null before the network fixture has been loaded (the first call serves
+  /// the fixture file instead).
+  ///
+  /// Like a real router, the live server `public_key` is derived from the
+  /// interface section's `private_key` (X25519) rather than stored in UCI.
+  /// Each live peer reports its configured `public_key` (a fixture/overlay
+  /// value).
+  Future<Map<String, dynamic>?> _mockWireGuardLiveFromOverlay() async {
+    // Live kernel state reflects only the confirmed/committed network config,
+    // not unconfirmed/rolled-back staged edits or pending apply rollbacks.
+    final sections = _liveViewOf('network');
+    if (sections == null) return null;
+    final instances = <String, dynamic>{};
+    for (final entry in sections.entries) {
+      final section = entry.value;
+      if (section['.type'] != 'interface') continue;
+      if (section['proto']?.toString() != 'wireguard') continue;
+      final disabled = section['disabled']?.toString();
+      if (disabled == '1' || disabled == 'true') continue;
+      final ifname = section['device']?.toString() ?? entry.key;
+      if (_mockIfdownLive.contains(ifname)) continue;
+      final peers = <Map<String, dynamic>>[];
+      for (final peerEntry in sections.entries) {
+        final peer = peerEntry.value;
+        if (peer['.type'] != 'wireguard_${entry.key}') continue;
+        final peerDisabled = peer['disabled']?.toString();
+        if (peerDisabled == '1' || peerDisabled == 'true') continue;
+        // Match the real `getWgInstances` ucode: `allowed_ips` is empty for
+        // peers with no live endpoint `(none)`.
+        peers.add({
+          'name': ?peer['description'],
+          'public_key': peer['public_key']?.toString() ?? '',
+          'endpoint': '(none)',
+          'allowed_ips': <String>[],
+          'latest_handshake': '0',
+          'transfer_rx': '0',
+          'transfer_tx': '0',
+          'persistent_keepalive':
+              peer['persistent_keepalive']?.toString() ?? 'off',
+        });
+      }
+      instances[ifname] = {
+        'name': ifname,
+        'public_key': await _liveServerPublicKey(section),
+        'listen_port': section['listen_port']?.toString() ?? '51820',
+        'fwmark': section['fwmark']?.toString() ?? 'off',
+        'peers': peers,
+      };
+    }
+    return instances;
+  }
+
+  /// Derives the live server public key from the interface section's
+  /// configured `private_key`, matching a real kernel `wg show` (UCI does not
+  /// store a server public key). Falls back to [mockServerPublicKey] when the
+  /// section has no usable private key so the reviewer mock stays usable.
+  Future<String> _liveServerPublicKey(Map<String, dynamic> section) async {
+    final privateKey = section['private_key']?.toString().trim() ?? '';
+    if (isValidWireGuardKey(privateKey)) {
+      try {
+        return await WireGuardKeyService.instance.derivePublicKey(privateKey);
+      } on WireGuardKeyException {
+        // Fall through to the fixture default below.
+      }
+    }
+    return mockServerPublicKey;
+  }
+
   @override
   Future<Map<String, WireGuardLiveInstance>> fetchWireGuardInstances({
     required String ipAddress,
@@ -424,6 +622,17 @@ class MockApiService implements IApiService {
         status: 4,
         detail: 'Command failed: Not found',
       );
+    }
+    // Once the network config has been loaded this session (activation always
+    // reads it via uci.get), the live view comes from the committed state so
+    // changes made in reviewer mode show up in live status only after an
+    // explicit ifup/ifdown. Before that, serve the fixture file/subscriber
+    // default unchanged.
+    if (_uciOverlay['network'] != null) {
+      final live = await _mockWireGuardLiveFromOverlay();
+      if (live != null) {
+        return RealApiService.parseWireGuardInstances(live);
+      }
     }
     final result = await call(
       ipAddress,
@@ -500,7 +709,7 @@ class MockApiService implements IApiService {
     final now = _getVariedTimestamp();
     return [
       WireGuardLivePeer(
-        publicKey: 'mock_peer_public_key_1',
+        publicKey: mockClient1PublicKey,
         name: 'Laptop',
         endpoint: '192.168.1.150:51821',
         allowedIps: const ['10.10.0.2/32'],
@@ -510,7 +719,7 @@ class MockApiService implements IApiService {
         persistentKeepalive: 25,
       ),
       WireGuardLivePeer(
-        publicKey: 'mock_peer_public_key_2',
+        publicKey: mockClient2PublicKey,
         name: 'Phone',
         endpoint: '192.168.1.151:51822',
         allowedIps: const ['10.10.0.3/32'],
@@ -915,7 +1124,7 @@ class MockApiService implements IApiService {
           {
             'wg0': {
               'name': 'wg0',
-              'public_key': 'mock_server_public_key',
+              'public_key': mockServerPublicKey,
               'listen_port': '51820',
               'fwmark': 'off',
               'peers': [
@@ -1220,14 +1429,18 @@ class MockApiService implements IApiService {
       final target = sections.putIfAbsent(section, () => <String, dynamic>{});
       target.addAll(values);
     }
+    // Match real rpcd staging: assigning a list stages a delete of the
+    // option followed by one `list-add` per entry; scalars stage `set`.
     for (final entry in values.entries) {
       final v = entry.value;
-      _stage(config, [
-        'set',
-        section,
-        entry.key,
-        v is List ? v.join(' ') : v.toString(),
-      ]);
+      if (v is List) {
+        _stage(config, ['remove', section, entry.key]);
+        for (final item in v) {
+          _stage(config, ['list-add', section, entry.key, '$item']);
+        }
+      } else {
+        _stage(config, ['set', section, entry.key, v.toString()]);
+      }
     }
     return [0, 'success'];
   }
@@ -1256,6 +1469,20 @@ class MockApiService implements IApiService {
     BuildContext? context,
   }) async {
     await Future.delayed(const Duration(milliseconds: 500));
+    if (command == '/sbin/ifup' && params.isNotEmpty) {
+      // Explicit ifup applies the pending/confirmed network config to the
+      // kernel live view (the renew fallback path on edge).
+      await _loadUciConfig('network');
+      _wireGuardLiveNetwork = _deepCopyConfig(_uciOverlay['network']!);
+      _mockIfdownLive.remove(params.first);
+    }
+    if (command == '/sbin/ifdown' && params.isNotEmpty) {
+      // Explicit ifdown removes the interface from the live view like edge
+      // until ifup brings it back. The configured (overlay) state stays, so
+      // verification sees the interface absent in the live view.
+      await _loadUciConfig('network');
+      _mockIfdownLive.add(params.first);
+    }
     // Package-manager calls through `file.exec`: record the installed
     // package so a following capability probe sees the module as present.
     // Both the direct manager subcommands (`add`/`install`) and the ACL
@@ -1447,9 +1674,21 @@ class MockApiService implements IApiService {
         ...values,
       };
     }
-    _stage(config, ['add', section, type]);
+    // libuci stages an anonymous add as `["add", section, type]` and a named
+    // add as a three-element `["set", section, type]` row.
+    _stage(
+      config,
+      name == null ? ['add', section, type] : ['set', section, type],
+    );
     for (final entry in values.entries) {
-      _stage(config, ['set', section, entry.key, entry.value.toString()]);
+      final v = entry.value;
+      if (v is List) {
+        for (final item in v) {
+          _stage(config, ['list-add', section, entry.key, '$item']);
+        }
+      } else {
+        _stage(config, ['set', section, entry.key, v.toString()]);
+      }
     }
     return [0, section];
   }
@@ -1581,9 +1820,16 @@ class MockApiService implements IApiService {
     BuildContext? context,
   }) async {
     await Future.delayed(const Duration(milliseconds: 300));
+    if (_uciOverlay['network'] != null) {
+      _ensureWireGuardLiveSeeded();
+    }
     if (rollback) {
       _applyAwaitingConfirm = true;
+      // Applied provisionally (waiting for confirm); live reflects it until
+      // rollback reverts.
+      _commitAllApplied();
     } else {
+      _commitAllApplied();
       _uciSnapshots.clear();
       _stagedChanges.clear();
     }
@@ -1613,8 +1859,22 @@ class MockApiService implements IApiService {
   }) async {
     await Future.delayed(const Duration(milliseconds: 150));
     _applyAwaitingConfirm = false;
+    var rolledBackNetwork = false;
     for (final config in _uciSnapshots.keys.toList()) {
       _restoreUci(config);
+      if (config == 'network') rolledBackNetwork = true;
+      // A rolled-back apply reverts the live state too.
+      final restored = _uciOverlay[config];
+      if (restored != null) {
+        _committedUci[config] = _deepCopyConfig(restored);
+      } else {
+        _committedUci.remove(config);
+      }
+    }
+    // The rolled-back config is what the kernel already had; drop the stale
+    // live snapshot so `_liveViewOf` tracks the restored committed state.
+    if (rolledBackNetwork) {
+      _wireGuardLiveNetwork = null;
     }
     _stagedChanges.clear();
     return [0, 'success'];

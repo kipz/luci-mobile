@@ -136,6 +136,17 @@ void main() {
     expect(find.textContaining(_serverKey), findsOneWidget);
   });
 
+  testWidgets('tunnel description is shown as the title when present', (
+    tester,
+  ) async {
+    PlatformUiCapabilities.debugPlatformOverride = TargetPlatform.android;
+    final withDescription = _wg0.copyWith(description: 'Office VPN');
+    await _pumpScreen(tester, tunnels: [withDescription], live: _liveOk);
+    await tester.pumpAndSettle();
+    expect(find.text('Office VPN'), findsOneWidget);
+    expect(find.text('wg0'), findsOneWidget);
+  });
+
   testWidgets('shows a skeleton while loading', (tester) async {
     PlatformUiCapabilities.debugPlatformOverride = TargetPlatform.android;
     final completer = Completer<WireGuardConfig>();

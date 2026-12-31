@@ -109,6 +109,8 @@ class LuciApplyProgressDialog extends StatelessWidget {
 Future<ApplyOutcome?> runApply(
   BuildContext context, {
   required Future<ApplyOutcome?> Function(ApplyProgress progress) work,
+  String Function(BuildContext context, ApplyOutcome? outcome)? messageBuilder,
+  AdaptiveSnackBarType Function(ApplyOutcome? outcome)? typeBuilder,
 }) async {
   final progress = ApplyProgress();
   try {
@@ -120,8 +122,12 @@ Future<ApplyOutcome?> runApply(
     if (context.mounted) {
       AdaptiveSnackBar.show(
         context,
-        message: applyOutcomeMessage(context, outcome),
-        type: applyOutcomeType(outcome),
+        message: messageBuilder != null
+            ? messageBuilder(context, outcome)
+            : applyOutcomeMessage(context, outcome),
+        type: typeBuilder != null
+            ? typeBuilder(outcome)
+            : applyOutcomeType(outcome),
       );
     }
     return outcome;
